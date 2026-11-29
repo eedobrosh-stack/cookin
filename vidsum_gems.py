@@ -699,3 +699,28 @@ def reel_html(a, lang="he", n=4):
             'try{navigator.clipboard.writeText(u).then(function(){$("cp").textContent="\\u2713"})}catch(e){prompt("",u)}};'
             'show(0)})();</script></body></html>')
     return page
+
+
+_MOM = {"t": 0.0, "rows": []}
+
+
+def moments_feed(limit=40):
+    """Homepage 'Moments' row: one card per episode that has reels (its first picked clip, played in episode order), newest first.
+    Cached 60 s. The page keeps only the slugs the viewer may see (it intersects with the news feed)."""
+    if time.time() - _MOM["t"] < 60 and _MOM["rows"]:
+        return _MOM["rows"]
+    nd = va.vidsum_render.nodash
+    rows = []
+    for a in va._article_index():
+        if a.get("kind") == "rss" or not re.fullmatch(r"[\w-]{11}", a.get("vid") or "") or not a.get("reels"):
+            continue
+        src, picks = reel_picks(a, 4)
+        if src != "reels" or not picks:
+            continue
+        g = a["reels"][picks[0]]
+        rows.append({"slug": a["slug"], "vid": a["vid"], "s": g.get("ps", g["cs"]), "e": g.get("pe", g["ce"] + 2), "n": len(picks),
+                     "t": nd(g.get("t") or ""), "te": nd(g.get("te") or g.get("t") or ""), "x": nd(g.get("sum") or ""), "xe": nd(g.get("sum_en") or g.get("sum") or "")})
+        if len(rows) >= limit:
+            break
+    _MOM["t"], _MOM["rows"] = time.time(), rows
+    return rows

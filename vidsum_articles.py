@@ -3902,6 +3902,10 @@ def handle_get(handler, path, qs):
                 r["snip"], r["hl"] = sn["t"], sn["hl"]
         handler._json({"ok": True, "lang": ul, "entry": info, "articles": rows, "total": total, "offset": off})
         return True
+    if path == "/api/vidsum/moments":
+        import vidsum_gems
+        handler._json({"ok": True, "moments": vidsum_gems.moments_feed()})
+        return True
     if path == "/api/vidsum/news":
         user = current_user(handler)
         if not (user and user.get("admin")) and rate_limited(handler):

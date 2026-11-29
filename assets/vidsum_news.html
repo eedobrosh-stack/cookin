@@ -229,6 +229,23 @@
     .cd small, .sm small, .tr small, .fs small { color:#8a8a8a; font-size:12px; display:block; }
     .cd:hover h3, .tr:hover h4, .sm:hover h4, .fs:hover h4 { text-decoration:underline; }
     .sec { margin:0 0 26px; }
+    /* Moments: a rail of reel cards, one live preview at a time (hover on desktop, centred card on touch) */
+    .mo-bar { display:flex; justify-content:space-between; align-items:center; background:#6d3fc9; color:#fff; padding:7px 14px; margin:0 0 12px; }
+    .mo-bar b { font-size:17px; font-weight:900; }
+    .mo-bar button { background:rgba(255,255,255,.18); color:#fff; border:0; border-radius:999px; padding:4px 12px; font:inherit; font-size:13px; cursor:pointer; }
+    .mo-rail { display:flex; gap:12px; overflow-x:auto; scroll-snap-type:x proximity; padding:2px 2px 12px; scrollbar-width:thin; }
+    .mo { flex:0 0 min(300px,78vw); scroll-snap-align:start; color:inherit; display:block; border-radius:10px; overflow:hidden; background:#16141c; position:relative; transition:transform .18s, box-shadow .18s; }
+    .mo:hover, .mo:focus-visible, .mo.live { transform:scale(1.04); box-shadow:0 8px 24px rgba(0,0,0,.35); z-index:2; outline:none; }
+    .mo-v { position:relative; aspect-ratio:16/9; background:#000 center/cover no-repeat; overflow:hidden; }
+    .mo-v iframe { position:absolute; inset:0; width:100%; height:100%; border:0; pointer-events:none; }
+    .mo-v .mo-n { position:absolute; inset-inline-start:8px; bottom:8px; background:rgba(0,0,0,.65); color:#fff; font-size:12px; font-weight:700; padding:2px 8px; border-radius:999px; }
+    .mo-v .mo-p { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; color:#fff; font-size:34px; text-shadow:0 2px 12px rgba(0,0,0,.6); opacity:.9; transition:opacity .15s; }
+    .mo.live .mo-p { opacity:0; }
+    .mo-w { display:none; position:absolute; inset-inline:0; bottom:0; padding:22px 12px 8px; color:#fff; font-size:14px; line-height:1.35; background:linear-gradient(transparent,rgba(0,0,0,.8)); }
+    .mo.live .mo-w { display:block; } .mo.live .mo-n { display:none; }
+    .mo-b { padding:9px 12px 12px; color:#f1eef8; }
+    .mo-b h3 { margin:0 0 4px; font-size:16px; line-height:1.25; font-weight:800; }
+    .mo-b small { color:#a79fc0; font-size:12px; display:block; }
     .sec-h { display:flex; justify-content:space-between; align-items:center; background:var(--c); color:#fff; padding:7px 14px; margin:0 0 14px; }
     .sec-h b { font-size:17px; font-weight:900; }
     .sec-h a { color:#fff; font-size:13px; opacity:.92; }
@@ -626,7 +643,52 @@ setInterval(()=>{
   b.onclick=()=>window.scrollTo({top:0,behavior:'smooth'}); document.body.appendChild(b);
   addEventListener('scroll',()=>{ b.classList.toggle('on', scrollY>1400); },{passive:true}); })();
 
+
+// ---- Moments row: reel cards that preview the first clip (desktop: hover, sound if allowed; touch: the centred card, muted) ----
+let MOM = null, MOM_SOUND = (()=>{ try{ return localStorage.getItem('pawed_mo_sound')!=='0'; }catch(e){ return true; } })(), MOM_GESTURE = false, MOM_LIVE = null, MOM_IO = null;
+addEventListener('pointerdown',()=>{ MOM_GESTURE = true; },{once:true,passive:true}); addEventListener('keydown',()=>{ MOM_GESTURE = true; },{once:true});
+const MOM_TOUCH = matchMedia('(hover:none)').matches;
+function momStop(){ if(!MOM_LIVE) return; clearTimeout(MOM_LIVE.loop); const v=MOM_LIVE.el.querySelector('.mo-v'), f=v&&v.querySelector('iframe'); if(f) f.remove(); MOM_LIVE.el.classList.remove('live'); MOM_LIVE=null; }
+function momPlay(el){
+  if(MOM_LIVE && MOM_LIVE.el===el) return; momStop();
+  const m = MOM.find(x=>x.slug===el.dataset.slug); if(!m) return;
+  const mute = (MOM_TOUCH || !MOM_SOUND || !MOM_GESTURE) ? 1 : 0, v = el.querySelector('.mo-v');
+  const mount = ()=>{ const f=document.createElement('iframe'); f.allow='autoplay; encrypted-media'; f.setAttribute('aria-hidden','true'); f.tabIndex=-1;
+    f.src='https://www.youtube-nocookie.com/embed/'+m.vid+'?start='+Math.floor(m.s)+'&end='+Math.ceil(m.e)+'&autoplay=1&mute='+mute+'&controls=0&playsinline=1&modestbranding=1&rel=0&disablekb=1&iv_load_policy=3';
+    v.appendChild(f); };
+  mount(); el.classList.add('live');
+  MOM_LIVE = {el, loop:0}; const again = ()=>{ if(!MOM_LIVE||MOM_LIVE.el!==el) return; const f=v.querySelector('iframe'); if(f) f.remove(); mount(); MOM_LIVE.loop=setTimeout(again,(m.e-m.s+2.5)*1000); };
+  MOM_LIVE.loop = setTimeout(again,(m.e-m.s+2.5)*1000);
+}
+function momCard(m){
+  const ttl = EN ? (m.te||m.t) : m.t, txt = EN ? (m.xe||m.x) : m.x, a = DATA.items.find(x=>x.slug===m.slug);
+  return '<a class="mo" href="/reel/'+encodeURIComponent(m.slug)+'" data-slug="'+esc(m.slug)+'"><div class="mo-v" style="background-image:'+bg(m.vid)+'"><span class="mo-p">▶</span>'
+    +'<span class="mo-n">'+m.n+(EN?' moments':' רגעים')+'</span><div class="mo-w" dir="auto">'+esc(ttl)+'</div></div>'
+    +'<div class="mo-b"><h3 dir="auto">'+esc(ttl)+'</h3><small>'+esc(a?(a.channel||''):'')+(m.e>m.s?' · '+Math.round(m.e-m.s)+(EN?' sec':' שנ׳'):'')+'</small></div></a>';
+}
+function momFill(){
+  const host = document.getElementById('moments'); if(!host || !MOM) return;
+  const have = new Set(DATA.items.map(a=>a.slug)), list = MOM.filter(m=>have.has(m.slug));
+  if(!list.length){ host.remove(); return; }
+  MOM = list;
+  host.innerHTML = '<div class="mo-bar"><b>'+(EN?'Moments':'רגעים')+'</b>'+(MOM_TOUCH?'':'<button type="button" id="mosnd" aria-pressed="'+MOM_SOUND+'">'+(MOM_SOUND?'🔊':'🔇')+'</button>')+'</div><div class="mo-rail">'+list.map(momCard).join('')+'</div>';
+  const snd = host.querySelector('#mosnd'); if(snd) snd.onclick=()=>{ MOM_SOUND=!MOM_SOUND; try{ localStorage.setItem('pawed_mo_sound',MOM_SOUND?'1':'0'); }catch(e){} snd.textContent=MOM_SOUND?'🔊':'🔇'; snd.setAttribute('aria-pressed',MOM_SOUND); momStop(); };
+  const cards = [...host.querySelectorAll('.mo')];
+  if(!MOM_TOUCH){
+    cards.forEach(c=>{ let tm=0;
+      c.addEventListener('pointerenter',()=>{ tm=setTimeout(()=>momPlay(c),350); }); c.addEventListener('pointerleave',()=>{ clearTimeout(tm); if(MOM_LIVE&&MOM_LIVE.el===c) momStop(); });
+      c.addEventListener('focus',()=>momPlay(c)); c.addEventListener('blur',()=>{ if(MOM_LIVE&&MOM_LIVE.el===c) momStop(); }); });
+  } else {
+    if(MOM_IO) MOM_IO.disconnect(); const vis = new Map();
+    MOM_IO = new IntersectionObserver(es=>{ es.forEach(e=>vis.set(e.target,e.isIntersecting?e.intersectionRatio:0));
+      let best=null,r=0; vis.forEach((v,k)=>{ if(v>r){ r=v; best=k; } }); if(best&&r>=.7) momPlay(best); else momStop(); },{threshold:[0,.4,.7,.9,1]});
+    cards.forEach(c=>MOM_IO.observe(c));
+  }
+}
+function momLoad(){ if(MOM) return momFill(); fetch('/api/vidsum/moments').then(r=>r.json()).then(j=>{ MOM=j.moments||[]; momFill(); }).catch(()=>{ const h=document.getElementById('moments'); if(h) h.remove(); }); }
+
 function render(){
+  momStop();
   if(FILTER===LIVE){ lvShow(); return; }
   if(FILTER===COOK){ ckShow(); return; }
   const all = DATA.items, main = document.getElementById('main');
@@ -643,6 +705,7 @@ function render(){
   if(top) h += hero(top, subs);
   const mixPods = new Set(), tiles = takeD(headList,4,used,mixPods,pagePods), meds = takeD(headList,2,used,mixPods,pagePods);
   if(tiles.length||meds.length) h += '<section class="mix'+((!tiles.length||!meds.length)?' solo':'')+'"><div class="mix-b">'+tiles.map(bt).join('')+'</div><div class="mix-m">'+meds.map(a=>cd(a)).join('')+'</div></section>';
+  if(FILTER==='all') h += '<section class="sec" id="moments"></section>';
   const rest = items.filter(a=>!used.has(a.slug));
   if(FILTER==='all'){
     // topic sections ordered by how fresh their newest remaining story is
@@ -664,7 +727,7 @@ function render(){
     }
   }
   if(FILTER==='all') h += '<div id="feed2"></div><div id="sentinel" style="height:1px"></div>';
-  main.innerHTML=h; hydrateThumbs();
+  main.innerHTML=h; hydrateThumbs(); if(FILTER==='all') momLoad();
   if(FILTER==='all') startFeed(all); else if(FEED && FEED.io){ FEED.io.disconnect(); FEED=null; }
   main.querySelectorAll('[data-go]').forEach(a=>a.onclick=e=>{ e.preventDefault(); FILTER=a.dataset.go; nav(); render(); window.scrollTo({top:0}); history.replaceState(null,'',hashOf(FILTER)); });
 }
