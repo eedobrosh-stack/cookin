@@ -11,7 +11,7 @@ import urllib.parse
 import vidsum_articles as va
 import vidsum_gems as vg
 
-_CAP_LOCK = {}
+_CAP_RUN = set()
 _CAP_HOUR = {"h": "", "n": 0}
 CAP_HOURLY_CAP = int(os.environ.get("VIDSUM_CAPS_HOURLY_CAP", "80"))
 
@@ -29,69 +29,64 @@ def _lines_for(a, units):
 
 def reel_caps(a, lang):
     """-> [[{s,e,t}] per clip] with t in `lang`: the caption text itself when the episode already speaks that language, else a cached translation
-    (one model call per episode and language, deduplicated and capped per hour). None when there is nothing to show."""
+    (one background model call per episode and language, deduplicated and capped per hour). -> (clips or None, 'ok'|'pending'|'none')."""
     units = vg._load_units(a.get("vid") or "")
     if not units:
-        return None
+        return None, "none"
     clips = _lines_for(a, units)
     if not clips:
-        return None
+        return None, "none"
     flat = " ".join(l["t"] for c in clips for l in c)
     heb = va._hebrew_share(flat) > 0.5
     letters = [ch for ch in flat if ch.isalpha()]
     latin = sum(1 for ch in letters if ch.isascii()) / len(letters) if letters else 0
     if (lang == "he" and heb) or (lang == "en" and latin > 0.85):
-        return clips
+        return clips, "ok"
     path = os.path.join(va.TR_DIR, f"{a['vid']}.caps.{lang}.json")
     sig = [c[0]["s"] if c else 0 for c in clips]
     try:
         with open(path, encoding="utf-8") as f:
             d = json.load(f)
         if d.get("sig") == sig:
-            return d["clips"]
+            return d["clips"], "ok"
     except Exception:
         pass
     key = (a["vid"], lang)
-    lock = _CAP_LOCK.setdefault(key, threading.Lock())
-    with lock:
-        try:
-            with open(path, encoding="utf-8") as f:
-                d = json.load(f)
-            if d.get("sig") == sig:
-                return d["clips"]
-        except Exception:
-            pass
-        hr = time.strftime("%Y%m%d%H")
-        if _CAP_HOUR["h"] != hr:
-            _CAP_HOUR.update(h=hr, n=0)
-        if _CAP_HOUR["n"] >= CAP_HOURLY_CAP:
-            return None
-        _CAP_HOUR["n"] += 1
+    if key in _CAP_RUN:
+        return None, "pending"
+    hr = time.strftime("%Y%m%d%H")
+    if _CAP_HOUR["h"] != hr:
+        _CAP_HOUR.update(h=hr, n=0)
+    if _CAP_HOUR["n"] >= CAP_HOURLY_CAP:
+        return None, "none"
+    _CAP_HOUR["n"] += 1
+    _CAP_RUN.add(key)
+    threading.Thread(target=_translate, args=(a["vid"], lang, clips, sig, path), daemon=True).start()
+    return None, "pending"
+
+
+def _translate(vid, lang, clips, sig, path):
+    try:
         lines = [l["t"] for c in clips for l in c]
         name = va.LANG_NAMES.get(lang, lang)
         p = (f"Translate these subtitle lines of a podcast excerpt into {name}. They come from automatic speech recognition and may contain word errors: "
              "infer the intended words from context. Keep each line short and natural for on-screen captions, keep the same order, return exactly one output line per input line "
              f"(never merge or split lines). If a line is already in {name}, copy it with obvious errors fixed. Never use the ASCII double-quote character inside a value. "
              'Return ONLY JSON: {"lines": ["...", ...]}\n\nLINES:\n' + "\n".join(f"{k + 1}. {t}" for k, t in enumerate(lines)))
-        try:
-            res = va._luna(p, 8000)[0]
-            tr = [str(x) for x in res.get("lines") or []]
-        except Exception as e:
-            va.log(f"reel captions failed: {str(e)[:120]}")
-            return None
+        tr = [str(x) for x in (va._luna(p, 8000)[0].get("lines") or [])]
         if len(tr) != len(lines):
             va.log(f"reel captions: got {len(tr)} lines for {len(lines)}")
-            return None
+            return
         k, out = 0, []
         for c in clips:
             out.append([{"s": l["s"], "e": l["e"], "t": re.sub(r"^\s*\d+\.\s*", "", tr[k + j])} for j, l in enumerate(c)])
             k += len(c)
-        try:
-            with open(path, "w", encoding="utf-8") as f:
-                json.dump({"sig": sig, "clips": out}, f, ensure_ascii=False)
-        except OSError:
-            pass
-        return out
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump({"sig": sig, "clips": out}, f, ensure_ascii=False)
+    except Exception as e:
+        va.log(f"reel captions failed: {str(e)[:120]}")
+    finally:
+        _CAP_RUN.discard((vid, lang))
 
 
 _CSS = """:root{--ink:#1c1b19;--muted:#6b665d;--line:#e4dfd3;--ac:#6d3fc9}
@@ -155,7 +150,8 @@ function share(u,btn){if(navigator.share){navigator.share({url:u}).catch(functio
  try{navigator.clipboard.writeText(u).then(function(){var o=btn.textContent;btn.textContent="✓";setTimeout(function(){btn.textContent=o},1500)})}catch(e){prompt("",u)}}
 $("sh1").onclick=function(){share(R.base+"?r="+(act+1),$("sh1"))};$("shA").onclick=function(){share(R.base,$("shA"))};
 addEventListener("message",function(m){var d=m.data;if(d&&typeof d.pawedReelGo==="number")select(d.pawedReelGo,1)});
-fetch(R.caps).then(function(r){return r.json()}).then(function(j){if(j&&j.caps)caps=j.caps}).catch(function(){});
+
+function getCaps(n){fetch(R.caps).then(function(r){return r.json()}).then(function(j){if(j&&j.caps)caps=j.caps;else if(j&&j.pending&&n<40)setTimeout(function(){getCaps(n+1)},4000)}).catch(function(){})}getCaps(0);
 mark();setTimeout(function(){center();H()},60);addEventListener("load",function(){center();H()});new MutationObserver(H).observe(document.body,{subtree:true,childList:true,attributes:true});
 })();"""
 

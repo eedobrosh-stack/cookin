@@ -3942,14 +3942,14 @@ def handle_get(handler, path, qs):
     if path == "/api/vidsum/reelcaps":
         import vidsum_deck
         sl = (qs.get("slug") or [""])[0]
-        out = None
+        out, st = None, "none"
         if sl and "/" not in sl and ".." not in sl:
             try:
                 with open(os.path.join(ART_DIR, sl + ".json"), encoding="utf-8") as f:
-                    out = vidsum_deck.reel_caps(json.load(f), request_lang(handler, qs))
+                    out, st = vidsum_deck.reel_caps(json.load(f), request_lang(handler, qs))
             except Exception as ex:
                 log(f"reelcaps failed: {_scrub(str(ex))[:160]}")
-        handler._json({"ok": True, "caps": ({str(k): v for k, v in enumerate(out)} if out else None)})
+        handler._json({"ok": True, "pending": st == "pending", "caps": ({str(k): v for k, v in enumerate(out)} if out else None)})
         return True
     if path == "/api/vidsum/moments":
         import vidsum_gems
