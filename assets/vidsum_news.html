@@ -243,7 +243,8 @@
     .mo-v .mo-p { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; color:#fff; font-size:34px; text-shadow:0 2px 12px rgba(0,0,0,.6); opacity:.9; transition:opacity .15s; }
     .mo.live .mo-p { opacity:0; }
     .mo-w { display:none; position:absolute; inset-inline:0; bottom:0; padding:22px 12px 8px; color:#fff; font-size:14px; line-height:1.35; background:linear-gradient(transparent,rgba(0,0,0,.8)); }
-    .mo.live .mo-w { display:block; } .mo.live .mo-n { display:none; }
+    .mo.live .mo-n { display:none; }
+    .pv-snd { position:absolute; z-index:3; inset-inline-start:8px; top:8px; background:rgba(0,0,0,.65); color:#fff; font-size:12px; font-weight:700; padding:2px 9px; border-radius:999px; pointer-events:none; }
     .mo-b { display:block; margin-top:6px; padding:9px 12px 10px; border-radius:10px; background:#ece6fa; color:#2a1f45; transition:background .15s; }
     .mo-b:hover { background:#ddd3f6; }
     .mo-b h3 { margin:0 0 3px; font-size:15px; line-height:1.25; font-weight:800; }
@@ -653,28 +654,30 @@ setInterval(()=>{
 // ---- Moments row: reel cards that preview the first clip (desktop: hover, sound if allowed; touch: the centred card, muted) ----
 let MOMV = null, MOM_HAVE = new Set(), MOM = null, MOM_SOUND = (()=>{ try{ return localStorage.getItem('pawed_mo_sound')!=='0'; }catch(e){ return true; } })(), MOM_GESTURE = false, MOM_LIVE = null, MOM_IO = null;
 // browsers allow sound only after a real click/key on the page: previews start muted (so they always move) and unmute at the first such gesture
-function momGesture(){ if(MOM_GESTURE) return; MOM_GESTURE = true; const h=document.getElementById('mohint'); if(h) h.remove();
+function momGesture(){ if(MOM_GESTURE) return; MOM_GESTURE = true; const h=document.getElementById('mohint'); if(h) h.remove(); document.querySelectorAll('.pv-snd').forEach(x=>x.remove());
   if(MOM_LIVE && MOM_LIVE.f && MOM_SOUND && !MOM_TOUCH){ try{ MOM_LIVE.f.contentWindow.postMessage(JSON.stringify({event:'command',func:'unMute',args:[]}),'*'); }catch(e){} } }
 addEventListener('pointerdown',momGesture,{passive:true}); addEventListener('keydown',momGesture); addEventListener('touchstart',momGesture,{passive:true});
 const MOM_TOUCH = matchMedia('(hover:none)').matches;
-function momStop(){ if(!MOM_LIVE) return; clearTimeout(MOM_LIVE.loop); if(MOM_LIVE.f) MOM_LIVE.f.remove(); MOM_LIVE.el.classList.remove('live'); MOM_LIVE=null; }
+function momStop(){ if(!MOM_LIVE) return; clearTimeout(MOM_LIVE.loop); if(MOM_LIVE.f) MOM_LIVE.f.remove(); MOM_LIVE.host.querySelectorAll('.pv-snd').forEach(x=>x.remove()); MOM_LIVE.el.classList.remove('live'); MOM_LIVE=null; }
 // the preview iframe reports its playback position (YouTube "listening" handshake), so a click can continue from the second the visitor was watching
 addEventListener('message',e=>{ if(!MOM_LIVE || e.origin!=='https://www.youtube-nocookie.com' || !MOM_LIVE.f || e.source!==MOM_LIVE.f.contentWindow) return;
   let d; try{ d = typeof e.data==='string' ? JSON.parse(e.data) : e.data; }catch(x){ return; } const i = d && d.info; if(!i) return;
   if(typeof i.currentTime==='number') MOM_LIVE.t = i.currentTime; if(i.playerState===0 && MOM_LIVE.at!=null) MOM_LIVE.next(); });
 function momPos(el){ if(!MOM_LIVE || MOM_LIVE.el!==el) return null; const m=MOM_LIVE.m, k=MOM_LIVE.idxs[MOM_LIVE.k], c=m.clips[k];
   const t = (MOM_LIVE.t!=null && MOM_LIVE.t>=c.s-0.5) ? MOM_LIVE.t : c.s + (Date.now()-MOM_LIVE.at)/1000; return {ci:k, t:Math.max(c.s, Math.min(t, c.e-1))}; }
+function ytQuiet(f){ try{ for(const m of ['captions','cc']) f.contentWindow.postMessage(JSON.stringify({event:'command',func:'unloadModule',args:[m]}),'*'); }catch(e){} }   // no YouTube captions in previews
 // host = the element that gets the .live class and the iframe (the moment's video box, or a card image); idxs = which of the episode's reels it cycles through
 function pvPlay(el, host, m, idxs, cap){
   if(MOM_LIVE && MOM_LIVE.el===el) return; momStop();
+  try{ if(!document.hasFocus()) window.focus(); }catch(e){}      // best effort only: browsers ignore this unless the window is already active
   const mute = (MOM_TOUCH || !MOM_SOUND || !MOM_GESTURE) ? 1 : 0;
   const L = MOM_LIVE = {el, host, m, idxs, k:0, loop:0, t:null, at:0, f:null};
   const mount = ()=>{ if(MOM_LIVE!==L) return; clearTimeout(L.loop); if(L.f) L.f.remove(); const c=m.clips[idxs[L.k]]; L.t=null; L.at=Date.now();
     if(cap) cap.textContent = EN ? (c.te||c.t) : c.t;
     const f=document.createElement('iframe'); f.allow='autoplay; encrypted-media'; f.setAttribute('aria-hidden','true'); f.tabIndex=-1; L.f=f;
-    f.src='https://www.youtube-nocookie.com/embed/'+m.vid+'?start='+Math.floor(c.s)+'&end='+Math.ceil(c.e)+'&autoplay=1&mute='+mute+'&controls=0&playsinline=1&modestbranding=1&rel=0&disablekb=1&iv_load_policy=3&enablejsapi=1&origin='+encodeURIComponent(location.origin);
-    f.addEventListener('load',()=>{ try{ f.contentWindow.postMessage(JSON.stringify({event:'listening',id:1,channel:'widget'}),'*'); }catch(x){} });
-    host.appendChild(f); L.loop = setTimeout(L.next,(c.e-c.s+3)*1000); };
+    f.src='https://www.youtube-nocookie.com/embed/'+m.vid+'?start='+Math.floor(c.s)+'&end='+Math.ceil(c.e)+'&autoplay=1&mute='+mute+'&controls=0&playsinline=1&modestbranding=1&rel=0&disablekb=1&iv_load_policy=3&cc_load_policy=0&enablejsapi=1&origin='+encodeURIComponent(location.origin);
+    f.addEventListener('load',()=>{ try{ f.contentWindow.postMessage(JSON.stringify({event:'listening',id:1,channel:'widget'}),'*'); }catch(x){} ytQuiet(f); setTimeout(()=>ytQuiet(f),1500); });
+    host.appendChild(f); if(!MOM_GESTURE && !MOM_TOUCH && !host.querySelector('.pv-snd')){ const b=document.createElement('span'); b.className='pv-snd'; b.textContent=EN?'🔇 Click for sound':'🔇 לחצו לסאונד'; host.appendChild(b); } L.loop = setTimeout(L.next,(c.e-c.s+3)*1000); };
   L.next = ()=>{ if(MOM_LIVE!==L) return; L.k=(L.k+1)%idxs.length; mount(); };      // next reel of the same episode, round and round
   mount(); el.classList.add('live');
 }
