@@ -373,7 +373,7 @@
     /* platform launch icon: bottom-start corner of every thumbnail, end of each headline bullet / list row; its own link, the rest opens the article */
     .im { position:relative; }
     .im.rl { isolation:isolate; overflow:hidden; cursor:pointer; }
-    .im.rl iframe { position:absolute; inset:0; width:100%; height:100%; border:0; pointer-events:none; z-index:-1; }
+    .im.rl iframe { position:absolute; inset:0; width:100%; height:100%; border:0; pointer-events:none; z-index:1; }
     .pf { display:inline-flex; cursor:pointer; --s:28px; transition:transform .12s; }
     .pf svg { width:var(--s); height:var(--s); display:block; }
     .pf:hover { transform:scale(1.12); }
@@ -652,7 +652,10 @@ setInterval(()=>{
 
 // ---- Moments row: reel cards that preview the first clip (desktop: hover, sound if allowed; touch: the centred card, muted) ----
 let MOMV = null, MOM_HAVE = new Set(), MOM = null, MOM_SOUND = (()=>{ try{ return localStorage.getItem('pawed_mo_sound')!=='0'; }catch(e){ return true; } })(), MOM_GESTURE = false, MOM_LIVE = null, MOM_IO = null;
-addEventListener('pointerdown',()=>{ MOM_GESTURE = true; },{once:true,passive:true}); addEventListener('keydown',()=>{ MOM_GESTURE = true; },{once:true});
+// browsers allow sound only after a real click/key on the page: previews start muted (so they always move) and unmute at the first such gesture
+function momGesture(){ if(MOM_GESTURE) return; MOM_GESTURE = true; const h=document.getElementById('mohint'); if(h) h.remove();
+  if(MOM_LIVE && MOM_LIVE.f && MOM_SOUND && !MOM_TOUCH){ try{ MOM_LIVE.f.contentWindow.postMessage(JSON.stringify({event:'command',func:'unMute',args:[]}),'*'); }catch(e){} } }
+addEventListener('pointerdown',momGesture,{passive:true}); addEventListener('keydown',momGesture); addEventListener('touchstart',momGesture,{passive:true});
 const MOM_TOUCH = matchMedia('(hover:none)').matches;
 function momStop(){ if(!MOM_LIVE) return; clearTimeout(MOM_LIVE.loop); if(MOM_LIVE.f) MOM_LIVE.f.remove(); MOM_LIVE.el.classList.remove('live'); MOM_LIVE=null; }
 // the preview iframe reports its playback position (YouTube "listening" handshake), so a click can continue from the second the visitor was watching
@@ -707,7 +710,7 @@ function momFill(){
   const list = MOM.filter(m=>MOM_HAVE.has(m.slug));
   if(!list.length){ host.remove(); return; }
   MOMV = list;
-  host.innerHTML = '<div class="mo-bar"><b>'+(EN?'Moments':'רגעים')+'</b>'+(MOM_TOUCH?'':'<button type="button" id="mosnd" aria-pressed="'+MOM_SOUND+'">'+(MOM_SOUND?'🔊':'🔇')+'</button>')+'</div><div class="mo-rail">'+list.map(momCard).join('')+'</div>';
+  host.innerHTML = '<div class="mo-bar"><b>'+(EN?'Moments':'רגעים')+'</b>'+(MOM_TOUCH?'':(MOM_GESTURE?'':'<small id="mohint" style="margin-inline-start:auto;margin-inline-end:10px;font-size:12px;opacity:.9">'+(EN?'🔇 Click anywhere on the page for sound':'🔇 לחצו בכל מקום בדף להפעלת סאונד')+'</small>')+'<button type="button" id="mosnd" aria-pressed="'+MOM_SOUND+'">'+(MOM_SOUND?'🔊':'🔇')+'</button>')+'</div><div class="mo-rail">'+list.map(momCard).join('')+'</div>';
   const snd = host.querySelector('#mosnd'); if(snd) snd.onclick=()=>{ MOM_SOUND=!MOM_SOUND; try{ localStorage.setItem('pawed_mo_sound',MOM_SOUND?'1':'0'); }catch(e){} snd.textContent=MOM_SOUND?'🔊':'🔇'; snd.setAttribute('aria-pressed',MOM_SOUND); momStop(); };
   const cards = [...host.querySelectorAll('.mo')];
   cards.forEach(c=>{ const m = list.find(x=>x.slug===c.dataset.slug), v = c.querySelector('.mo-v'); let tm=0;
