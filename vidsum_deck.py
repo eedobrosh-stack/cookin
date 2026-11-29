@@ -188,7 +188,7 @@ def deck_html(a, lang="he", r0=0, base=""):
             f'<div class="deck" id="deck"><button class="nav l" id="prv" type="button" aria-label="{e(L["prev"])}">&lsaquo;</button><button class="nav r" id="nxt" type="button" aria-label="{e(L["next"])}">&rsaquo;</button>'
             f'<div class="track" id="track">{slides}</div>'
             f'<div class="pw" id="pw"><div id="pl"></div></div><div class="cc" id="ccw" dir="{"rtl" if rtl else "ltr"}"><span id="ccs"></span></div></div>'
-            f'<div class="bar" id="bar">{"".join("<i></i>" for _ in clips)}</div><div class="cap" dir="auto"><b></b></div>'
+            f'<div class="bar" id="bar">{"".join("<i></i>" for _ in clips)}</div><div class="cap" id="cap" dir="auto"><b></b></div>'
             f'<div class="ctl"><span id="pos"></span><button class="b" id="sh1" type="button">{e(L["one"])}</button><button class="b g" id="shA" type="button">{e(L["all"])}</button>'
             '<button class="b g" id="cct" type="button" title="CC">CC</button></div>'
             f'<div id="end"><b>{e(L["done"])}</b><br><a class="b" href="https://www.youtube.com/watch?v={e(a["vid"])}" target="_blank" rel="noopener">{e(L["full"])}</a></div></div>'
