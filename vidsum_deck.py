@@ -148,7 +148,7 @@ function pvNext(){if(!PV)return;PV.j=(PV.j+1)%R.clips.length;select(PV.j,0);pvMo
 function pvStart(j){if(started||(PV&&PV.j===j))return;pvStop();PV={j:j,f:null,loop:0,t:null,at:0};pvMount()}
 function pvPos(j){if(!PV||PV.j!==j)return null;var c=R.clips[j],t=(PV.t!=null&&PV.t>=c.s-0.5)?PV.t:c.s+(Date.now()-PV.at)/1000;return Math.max(c.s,Math.min(t,c.e-1))}
 addEventListener("message",function(e){if(!PV||e.origin!=="https://www.youtube-nocookie.com"||!PV.f||e.source!==PV.f.contentWindow)return;var d;try{d=typeof e.data==="string"?JSON.parse(e.data):e.data}catch(x){return}var i=d&&d.info;if(!i)return;
- if(typeof i.currentTime==="number")PV.t=i.currentTime;if(i.playerState===0)pvNext()});
+ if(typeof i.currentTime==="number")PV.t=i.currentTime;if(i.playerState===1&&!PV.q){PV.q=1;try{["captions","cc"].forEach(function(m){PV.f.contentWindow.postMessage(JSON.stringify({event:"command",func:"unloadModule",args:[m]}),"*")})}catch(e){}}if(i.playerState===0)pvNext()});
 if(!TOUCH){var tm=0;sl.forEach(function(s,j){s.addEventListener("pointerenter",function(){clearTimeout(tm);tm=setTimeout(function(){pvStart(j)},350)})});
  $("deck").addEventListener("pointerleave",function(){clearTimeout(tm);pvStop()})}
 function userPlay(j){if(window.parent!==window){var at=pvPos(j);pvStop();post({pawedReelOpen:j,at:at});select(j,0)}else{pvStop();select(j,1)}}
@@ -291,12 +291,13 @@ function lk(it){return it.slug+":"+it.ci}
 function item(ci){var c=D.clips[ci];return{slug:D.slug,sid:D.sid,vid:D.vid,ci:ci,s:c.s,e:c.e,t:c.t,channel:D.channel,ep:D.title}}
 function more(){if(fetching||noMore)return;fetching=1;fetch("/api/vidsum/reelfeed?from="+encodeURIComponent(D.slug)+"&seen="+encodeURIComponent(seen.slice(-40).join(","))+"&lang="+encodeURIComponent(L)).then(function(r){return r.json()}).then(function(j){
  var its=(j&&j.items)||[];its.forEach(function(it){Q.push(it);if(seen.indexOf(it.slug)<0)seen.push(it.slug)});if(!its.length)noMore=1;fetching=0;if(want){want=0;go(1)}}).catch(function(){fetching=0;noMore=1})}
+function quiet(){try{P.unloadModule("captions");P.unloadModule("cc");P.setOption("captions","track",{})}catch(e){}}
 function loadYT(cb){if(window.YT&&YT.Player){cb();return}var s=document.createElement("script");s.src="https://www.youtube.com/iframe_api";document.head.appendChild(s);var prev=window.onYouTubeIframeAPIReady;window.onYouTubeIframeAPIReady=function(){if(prev)prev();cb()}}
 function play(){var it=Q[idx];if(!it)return;var st=it.at!=null?it.at:it.s;it.at=null;
- if(P&&ready){P.loadVideoById({videoId:it.vid,startSeconds:st,endSeconds:it.e});return}
+ if(P&&ready){P.loadVideoById({videoId:it.vid,startSeconds:st,endSeconds:it.e});setTimeout(quiet,1200);return}
  if(P)return;
  P=new YT.Player("pvpl",{host:"https://www.youtube-nocookie.com",videoId:it.vid,playerVars:{start:Math.floor(st),end:Math.ceil(it.e),autoplay:1,rel:0,playsinline:1,modestbranding:1,controls:0,disablekb:1,iv_load_policy:3},
-  events:{onReady:function(){ready=1;try{P.unloadModule("captions");P.unloadModule("cc")}catch(e){}var c=Q[idx];if(c)P.loadVideoById({videoId:c.vid,startSeconds:st,endSeconds:c.e})},onStateChange:function(e){$("pvtap").className="pvtap"+(e.data===2||e.data===-1||e.data===5?" paused":"");if(e.data===0)go(1)},onAutoplayBlocked:function(){$("pvtap").className="pvtap paused"}}})}
+  events:{onReady:function(){ready=1;try{P.unloadModule("captions");P.unloadModule("cc")}catch(e){}var c=Q[idx];if(c)P.loadVideoById({videoId:c.vid,startSeconds:st,endSeconds:c.e})},onStateChange:function(e){if(e.data===1||e.data===3){quiet()}$("pvtap").className="pvtap"+(e.data===2||e.data===-1||e.data===5?" paused":"");if(e.data===0)go(1)},onAutoplayBlocked:function(){$("pvtap").className="pvtap paused"}}})}
 function caps(it){if(CAP[it.slug]!==undefined)return;CAP[it.slug]=null;var n=0;(function g(){fetch("/api/vidsum/reelcaps?slug="+encodeURIComponent(it.slug)+"&lang="+encodeURIComponent(L)).then(function(r){return r.json()}).then(function(j){if(j&&j.caps)CAP[it.slug]=j.caps;else if(j&&j.pending&&n++<40)setTimeout(g,4000);else delete CAP[it.slug]}).catch(function(){delete CAP[it.slug]})})()}
 function show(dir){var it=Q[idx];$("pvt").textContent=it.t;$("pvm").textContent=(it.channel||"")+(it.channel&&it.ep?" · ":"")+(it.ep||"");$("pvcc").textContent="";
  $("pvl").className=liked[lk(it)]?"on":"";var s=$("pvs");s.className="pvs";if(dir){void s.offsetWidth;s.className="pvs "+(dir>0?"up":"dn")}
