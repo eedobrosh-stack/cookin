@@ -4481,6 +4481,20 @@ def handle_post(handler, path, req):
         else:
             handler._json({"ok": True, "deleted": delete_article(str(req.get("slug") or ""), req.get("vid"))})
         return True
+    if path == "/api/vidsum/admin/units":                 # admin: store the word-timed units of one video (built on the Mac by vidsum_units.py)
+        user = current_user(handler)
+        if not (user and user.get("admin")):
+            handler._json({"error": "forbidden"}, 403)
+            return True
+        vid, us = str(req.get("vid") or ""), req.get("units")
+        if not re.fullmatch(r"[\w-]{11}", vid) or not isinstance(us, list) or not us:
+            handler._json({"error": "bad request"}, 400)
+            return True
+        clean = [{"i": int(u["i"]), "s": float(u["s"]), "e": float(u["e"]), "t": str(u["t"])[:600], "turn": bool(u.get("turn"))} for u in us]
+        with open(os.path.join(TR_DIR, vid + ".units.json"), "w", encoding="utf-8") as f:
+            json.dump(clean, f, ensure_ascii=False)
+        handler._json({"ok": True, "units": len(clean)})
+        return True
     if path == "/api/vidsum/admin/gems":                  # admin: generate the Golden moments of an article (runs in the background, minutes for long episodes)
         user = current_user(handler)
         if not (user and user.get("admin")):
@@ -4490,7 +4504,7 @@ def handle_post(handler, path, req):
         slugs = [str(x) for x in (req.get("slugs") or ([req.get("slug")] if req.get("slug") else []))][:12]
         if req.get("recent"):
             slugs = vidsum_gems.pending_recent(int(req.get("recent") or 5))
-        fn = vidsum_gems.summarize if req.get("mode") == "sum" else vidsum_gems.extract
+        fn = {"sum": vidsum_gems.summarize, "reels": vidsum_gems.reels}.get(req.get("mode"), vidsum_gems.extract)
         def _run(ss):
             for sl in ss:
                 fn(sl)

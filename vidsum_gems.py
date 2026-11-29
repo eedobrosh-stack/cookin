@@ -209,6 +209,142 @@ def _summarize(slug):
         return False, str(e)[:200]
 
 
+# ---- reels: clips cut on word-timed unit edges (vidsum_units.py), segmented by claim / argument / example / conclusion ----
+PAD_LEAD = 0.4            # seconds of the previous speaker kept before a clip that follows a speaker change
+PAD_TAIL = 0.5            # seconds kept after the last word (more when the next speaker answers)
+REEL_MIN, REEL_MAX = 10, 80
+
+
+def _load_units(vid):
+    try:
+        with open(os.path.join(va.TR_DIR, vid + ".units.json"), encoding="utf-8") as f:
+            return json.load(f)
+    except Exception:
+        return None
+
+
+def _reel_prompt(title, channel, lang_name, units, n, last):
+    lines = []
+    for u in units:
+        lines.append(f"[{u['i']} {int(u['s']) // 60}:{int(u['s']) % 60:02d} {u['e'] - u['s']:.0f}s]{' >>' if u.get('turn') else ''} {u['t']}")
+    return (
+        "You cut a podcast episode into REELS: short clips a listener plays back to back to decide whether to hear the whole episode.\n"
+        f"Show: {channel}\nEpisode: {title}\nLanguage of the transcript: {lang_name}. It is speech recognition with word errors; infer the intended words.\n"
+        "The transcript is split into numbered UNITS, each one a breath-sized stretch of speech with its start time and length. '>>' before a unit means the "
+        "speaker changed right before it. Units are the only thing you can cut on: a reel is a run of consecutive units.\n"
+        "Find the structure of what is said: CLAIM (a thesis stated), ARGUMENT (why), EXAMPLE (a story or case), CONCLUSION (the takeaway, the so-what). "
+        "Make reels of these shapes:\n"
+        "- a concise claim together with its argument or example, ending on its point;\n"
+        "- a CONCLUSION, alone or together with the claim/argument/example right next to it. A standalone conclusion is fine, but it must be comprehensible "
+        "by itself (a stranger understands what it is about without the earlier minutes) and be at least 10 seconds long;\n"
+        "- in a dialogue, a sharp exchange, or one speaker's strong statement. In a monologue, or when one person talks at length inside a multi-speaker conversation, "
+        "look specifically for the conclusions and for the claim they close.\n"
+        "HARD RULES for the cut: start_unit must open a sentence or thought and name its subject within the first lines (never start on 'and so', 'because of that', "
+        "a bare pronoun, or the middle of a sentence: if the sentence began in an earlier unit of the same speaker, start there). end_unit must finish the thought "
+        "(never cut a sentence in half or leave the speaker mid-argument). A reel is 10 to 80 seconds in total (sum of its unit lengths); prefer 20 to 60. "
+        "Never include a speaker change in the middle of a reel unless the exchange itself is the point.\n"
+        f"Return JSON only: {{\"reels\": [ ... ]}} with up to {n} reels from this window ({'it is the end of the episode' if last else 'the window may cut a thought at its edges: ignore those'}), none overlapping, "
+        "never padding with weak ones. Each reel:\n"
+        "- start_unit, end_unit: integers (inclusive)\n"
+        "- role: claim | argument | example | conclusion | bundle (several of those together)\n"
+        f"- title: punchy headline of 4 to 9 words in {lang_name}; title_en: the same in English\n"
+        "- kind: one of punchline | debate_exchange | blunt_claim | story | emotional | sharp_turn | insight\n"
+        "- speaker_role: host | guest | caller | unknown\n- score: 1 to 10 (how much it makes a stranger want to hear more)\n- why: one English sentence\n"
+        "- risk: null, or one short English line if it is an accusation about a named person, sensitive, or easy to misread out of context.\n"
+        "Never use the ASCII double quote inside a string value.\n\nUNITS:\n" + "\n".join(lines))
+
+
+def _clean_reel(r, units):
+    try:
+        a, b = int(r.get("start_unit")), int(r.get("end_unit"))
+    except (TypeError, ValueError):
+        return None
+    if not (0 <= a <= b < len(units)):
+        return None
+    dur = units[b]["e"] - units[a]["s"]
+    if dur < REEL_MIN or dur > REEL_MAX:
+        return None
+    s0, e0 = units[a]["s"], units[b]["e"]
+    prev = units[a - 1] if a > 0 else None
+    nxt = units[b + 1] if b + 1 < len(units) else None
+    ps = s0 - (PAD_LEAD if units[a].get("turn") else 0.25)
+    if prev is not None:
+        ps = max(ps, prev["s"])
+    if nxt is not None and nxt.get("turn"):
+        pe = min(e0 + 1.0, max(e0 + PAD_TAIL, nxt["s"] + 0.4))   # a fraction of the other speaker's answer
+    else:
+        pe = e0 + PAD_TAIL + 0.1
+        if nxt is not None:
+            pe = min(pe, nxt["s"] + 0.2)
+    kind = str(r.get("kind") or "story")
+    sc = float(r.get("score") or 5)
+    return {"ps": round(max(ps, 0), 2), "pe": round(pe, 2), "cs": int(s0), "ce": int(e0 + 0.999), "xs": int(s0), "xe": int(e0 + 0.999),
+            "t": str(r.get("title") or "")[:140], "te": str(r.get("title_en") or "")[:140], "k": kind, "role": str(r.get("role") or "claim"),
+            "r": str(r.get("speaker_role") or "unknown"), "s": sc, "rk": round(sc + KIND_BONUS.get(kind, 0.0) + (0.3 if r.get("role") in ("conclusion", "bundle") else 0), 2),
+            "why": str(r.get("why") or "")[:240], "u": [a, b], "ex": " ".join(units[j]["t"] for j in range(a, b + 1))[:500],
+            "risk": (str(r["risk"])[:200] if r.get("risk") else None)}
+
+
+def reels(slug):
+    """Generate and store the unit-cut reels of one article (needs the uploaded <vid>.units.json). -> (ok, message)"""
+    with _LOCK:
+        if slug in _BUSY:
+            return False, "already running"
+        _BUSY.add(slug)
+    try:
+        a = _full_article(slug)
+        units = _load_units(a.get("vid") or "")
+        if not units:
+            return False, "no word-timed units uploaded for this video"
+        al = va.audio_lang(a, None) or "he"
+        lang_name = va.LANG_NAMES.get(al, "Hebrew" if al == "he" else "English")
+        wins, cur, t0 = [], [], None
+        for u in units:
+            if t0 is None:
+                t0 = u["s"]
+            if u["s"] - t0 >= CHUNK_SEC and cur:
+                wins.append(cur)
+                cur, t0 = [], u["s"]
+            cur.append(u)
+        if cur:
+            if wins and len(cur) < 40:
+                wins[-1].extend(cur)
+            else:
+                wins.append(cur)
+        allr, errs = [], []
+        for i, w in enumerate(wins):
+            try:
+                res, _tok, _stop = va._luna(_reel_prompt(a.get("title") or "", a.get("channel") or "", lang_name, w, 6, i == len(wins) - 1), max_tokens=24000)
+            except Exception as ex:
+                errs.append(f"window {i}: {va._scrub(str(ex))[:120]}")
+                continue
+            for r in (res.get("reels") or []) if isinstance(res, dict) else []:
+                c = _clean_reel(r, units)
+                if c:
+                    allr.append(c)
+        if not allr:
+            return False, "no reels: " + "; ".join(errs)[:300]
+        keep = []
+        for g in sorted(allr, key=lambda g: -g["rk"]):
+            if all(g["pe"] <= o["ps"] or g["ps"] >= o["pe"] for o in keep):
+                keep.append(g)
+            if len(keep) >= 14:
+                break
+        keep.sort(key=lambda g: g["ps"])
+        with va.LOCK:
+            cur_a = _full_article(slug)
+            cur_a["reels"] = keep
+            cur_a["reels_at"] = time.strftime("%Y-%m-%d %H:%M:%S")
+            va._write_article(cur_a)
+        return True, f"{len(keep)} reels from {len(allr)} candidates in {len(wins)} window(s)" + (f"; {len(errs)} failed" if errs else "")
+    except Exception as ex:
+        va.log(f"vidsum reels failed for {slug}: {va._scrub(str(ex))[:200]}")
+        return False, str(ex)[:200]
+    finally:
+        with _LOCK:
+            _BUSY.discard(slug)
+
+
 def _fmt(s):
     h, m, c = s // 3600, s % 3600 // 60, s % 60
     return f"{h}:{m:02d}:{c:02d}" if h else f"{m}:{c:02d}"
@@ -458,14 +594,23 @@ REEL_PICKS = {"lMOwnQlTESg": [4, 2, 1, 7], "sMFYaxScRDw": [2, 5, 7, 1], "RbsFuJX
 
 
 def reel_picks(a, n=4):
-    """Indices of the gems for a reel: strongest first by rank, then the longer core; only gems with a sentence when there are enough."""
+    """Indices for a reel -> (list name, [i]): the unit-cut reels when they exist (best ranks, played in episode order), else the gems."""
+    rl = a.get("reels") or []
+    if rl:
+        top, order = [], sorted(range(len(rl)), key=lambda i: -rl[i].get("rk", 0))
+        for i in order:
+            if all(rl[i]["pe"] <= rl[j]["ps"] or rl[i]["ps"] >= rl[j]["pe"] for j in top):
+                top.append(i)
+            if len(top) >= n:
+                break
+        return "reels", sorted(top, key=lambda i: rl[i]["ps"])
     gems = a.get("gems") or []
     fixed = [i for i in REEL_PICKS.get(a.get("vid") or "", []) if 0 <= i < len(gems)]
     if fixed:
-        return fixed[:n]
+        return "gems", fixed[:n]
     order = sorted(range(len(gems)), key=lambda i: (-gems[i].get("rk", 0), -(gems[i]["ce"] - gems[i]["cs"])))
     with_sum = [i for i in order if gems[i].get("sum")]
-    return (with_sum if len(with_sum) >= n else order)[:n]
+    return "gems", (with_sum if len(with_sum) >= n else order)[:n]
 
 
 def reel_html(a, lang="he", n=4):
@@ -473,20 +618,19 @@ def reel_html(a, lang="he", n=4):
     import html as H
     import urllib.parse
     yt = a.get("kind") != "rss" and re.fullmatch(r"[\w-]{11}", a.get("vid") or "")
-    picks = reel_picks(a, n)
+    src, picks = reel_picks(a, n)
     if not yt or not picks:
         return None
     e = H.escape
     nd = va.vidsum_render.nodash
     he = lang == "he"
-    gems = a.get("gems") or []
+    gems = a.get("reels") if src == "reels" else (a.get("gems") or [])
     clips = []
     for i in picks:
         g = gems[i]
-        clips.append({"s": g["cs"], "e": g["ce"] + 2,
+        clips.append({"s": g.get("ps", g["cs"]), "e": g.get("pe", g["ce"] + 2),
                       "t": nd(g["t"] if he and g.get("t") else (g.get("te") or g.get("t"))),
-                      "x": nd((g.get("sum") if he else (g.get("sum_en") or g.get("sum"))) or ""),
-                      "u": f"/moment/{urllib.parse.quote(a['slug'])}/{i}"})
+                      "x": nd((g.get("sum") if he else (g.get("sum_en") or g.get("sum"))) or "")})
     art = "/vidsum/article/" + urllib.parse.quote(a["slug"])
     show, ep = nd(a.get("channel") or ""), nd(a.get("title") or "")
     intro = None                                                  # an AI-narrated opening line (our own work), bundled per episode when it exists
@@ -523,7 +667,7 @@ def reel_html(a, lang="he", n=4):
     page = (f'<!doctype html><html lang="{"he" if he else "en"}" dir="{"rtl" if he else "ltr"}"><head><meta charset="utf-8">'
             '<meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex">'
             f'<title>{e(ep)} | Pawed</title><meta property="og:title" content="{e(ep)}"><meta property="og:description" content="{e((clips[0]["x"] or clips[0]["t"])[:180])}">'
-            f'<meta property="og:image" content="https://pawed.io/moment/{urllib.parse.quote(a["slug"])}/{picks[0]}.png"><meta name="twitter:card" content="summary_large_image">'
+            f'<meta property="og:image" content="https://pawed.io/moment/{urllib.parse.quote(a["slug"])}/0.png"><meta name="twitter:card" content="summary_large_image">'
             f'{css}</head><body><div class="w"><p class="k"><a href="/">Pawed</a> &middot; {e(show)}</p><h1>{e(ep)}</h1><p class="src">{e(show)}</p>'
             f'<div class="stage"><div id="pl"></div><button id="cover" type="button" style="background-image:url(https://i.ytimg.com/vi/{e(a["vid"])}/hqdefault.jpg)"><span>&#9654; {e(L["play"])}</span></button></div>'
             f'<div class="bar" id="bar">{"".join("<i></i>" for _ in clips)}</div>'
