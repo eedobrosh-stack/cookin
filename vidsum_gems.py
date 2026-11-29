@@ -731,7 +731,7 @@ def moments_feed(limit=40):
         if src != "reels" or not picks:
             continue
         g = a["reels"][picks[0]]
-        rows.append({"slug": a["slug"], "vid": a["vid"], "s": g.get("ps", g["cs"]), "e": g.get("pe", g["ce"] + 2), "n": len(picks),
+        rows.append({"slug": a["slug"], "sid": va.pawed_bm.short_id(a["slug"]), "vid": a["vid"], "s": g.get("ps", g["cs"]), "e": g.get("pe", g["ce"] + 2), "n": len(picks),
                      "t": nd(g.get("t") or ""), "te": nd(g.get("te") or g.get("t") or ""), "x": nd(g.get("sum") or ""), "xe": nd(g.get("sum_en") or g.get("sum") or ""),
                      "clips": [{"s": a["reels"][i].get("ps", a["reels"][i]["cs"]), "e": a["reels"][i].get("pe", a["reels"][i]["ce"] + 2),
                                 "t": nd(a["reels"][i].get("t") or ""), "te": nd(a["reels"][i].get("te") or a["reels"][i].get("t") or "")} for i in picks]})
@@ -758,11 +758,11 @@ def article_player_html(a, lang="he", r=0):
     head = "רגעים מהפרק" if he else "Moments from this episode"
     import vidsum_deck
     ch = nd(a.get("channel") or "")
-    rdata = json.dumps({"slug": a["slug"], "vid": a["vid"], "lang": lang, "channel": ch, "title": nd((a.get("title") if he else ((a.get("en") or {}).get("title") or a.get("title"))) or ""),
+    rdata = json.dumps({"slug": a["slug"], "sid": va.pawed_bm.short_id(a["slug"]), "vid": a["vid"], "lang": lang, "channel": ch, "title": nd((a.get("title") if he else ((a.get("en") or {}).get("title") or a.get("title"))) or ""),
                         "clips": [{"s": a["reels"][i].get("ps", a["reels"][i]["cs"]), "e": a["reels"][i].get("pe", a["reels"][i]["ce"] + 2), "t": ms[k]["t"]} for k, i in enumerate(picks)]},
                        ensure_ascii=False).replace("</", "<\\/")
-    auto = '<script>(function(){var m=location.search.match(/[?&]r=(\\d+)/);if(m&&window.pawedOpenReel)setTimeout(function(){window.pawedOpenReel(Math.max(0,(+m[1]||1)-1))},400)})();</script>'
-    blk = (f'<script>window.PAWED_R={rdata};</script><script src="/vidsum/reelviewer.js?v=4"></script>' + auto) + (f'<section id="pawed-moments" style="margin:0 0 26px"><h4 style="margin:0 0 8px;font-size:14px;color:#6d3fc9">{H.escape(head)}</h4>'
+    auto = '<script>(function(){var m=location.search.match(/[?&]r=(\\d+)/)||location.pathname.match(/^\\/r\\/[0-9a-z]{8}\\/(\\d+)/);if(m&&window.pawedOpenReel)setTimeout(function(){window.pawedOpenReel(Math.max(0,(+m[1]||1)-1))},400)})();</script>'
+    blk = (f'<script>window.PAWED_R={rdata};</script><script src="/vidsum/reelviewer.js?v=5"></script>' + auto) + (f'<section id="pawed-moments" style="margin:0 0 26px"><h4 style="margin:0 0 8px;font-size:14px;color:#6d3fc9">{H.escape(head)}</h4>'
            f'<iframe id="pawed-mo-f" src="{H.escape(u)}" title="{H.escape(head)}" allow="autoplay; encrypted-media; fullscreen" '
            'style="width:100%;height:420px;border:0;display:block"></iframe>'
            '<script>(function(){var f=document.getElementById("pawed-mo-f");addEventListener("message",function(m){if(m.source!==f.contentWindow||!m.data)return;'

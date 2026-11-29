@@ -239,7 +239,7 @@ def reel_feed(cur, seen, rows, ui_lang, n_eps=3):
         top = sorted(range(len(picks)), key=lambda k: -(a["reels"][picks[k]].get("rk") or 0))[:2]
         for k in sorted(top):
             g = a["reels"][picks[k]]
-            out.append({"slug": a["slug"], "vid": a["vid"], "ci": k, "s": g.get("ps", g["cs"]), "e": g.get("pe", g["ce"] + 2),
+            out.append({"slug": a["slug"], "sid": va.pawed_bm.short_id(a["slug"]), "vid": a["vid"], "ci": k, "s": g.get("ps", g["cs"]), "e": g.get("pe", g["ce"] + 2),
                         "t": nd(g["t"] if he and g.get("t") else (g.get("te") or g.get("t") or "")), "channel": nd(pick.get("channel") or ""),
                         "ep": nd((pick.get("title") if he else (pick.get("title_en") or pick.get("title"))) or "")})
     return out
@@ -288,7 +288,7 @@ function build(){strs();el=document.createElement("div");el.className="pvw";el.i
  el.addEventListener("touchend",function(e){if(y0===null)return;var dy=e.changedTouches[0].clientY-y0;y0=null;if(Math.abs(dy)>50)go(dy<0?1:-1)},{passive:true});
 }
 function lk(it){return it.slug+":"+it.ci}
-function item(ci){var c=D.clips[ci];return{slug:D.slug,vid:D.vid,ci:ci,s:c.s,e:c.e,t:c.t,channel:D.channel,ep:D.title}}
+function item(ci){var c=D.clips[ci];return{slug:D.slug,sid:D.sid,vid:D.vid,ci:ci,s:c.s,e:c.e,t:c.t,channel:D.channel,ep:D.title}}
 function more(){if(fetching||noMore)return;fetching=1;fetch("/api/vidsum/reelfeed?from="+encodeURIComponent(D.slug)+"&seen="+encodeURIComponent(seen.slice(-40).join(","))+"&lang="+encodeURIComponent(L)).then(function(r){return r.json()}).then(function(j){
  var its=(j&&j.items)||[];its.forEach(function(it){Q.push(it);if(seen.indexOf(it.slug)<0)seen.push(it.slug)});if(!its.length)noMore=1;fetching=0;if(want){want=0;go(1)}}).catch(function(){fetching=0;noMore=1})}
 function loadYT(cb){if(window.YT&&YT.Player){cb();return}var s=document.createElement("script");s.src="https://www.youtube.com/iframe_api";document.head.appendChild(s);var prev=window.onYouTubeIframeAPIReady;window.onYouTubeIframeAPIReady=function(){if(prev)prev();cb()}}
@@ -303,7 +303,7 @@ function show(dir){var it=Q[idx];$("pvt").textContent=it.t;$("pvm").textContent=
  caps(it);play();if(idx>=Q.length-3)more()}
 function go(d){if(!open)return;var ni=idx+d;if(ni<0)return;if(ni>=Q.length){if(!noMore){want=1;more()}return}lock=1;setTimeout(function(){lock=0},650);idx=ni;show(d)}
 function toggleLike(){var it=Q[idx];if(!it)return;if(liked[lk(it)])delete liked[lk(it)];else liked[lk(it)]=1;try{localStorage.setItem("pawed_likes",JSON.stringify(liked))}catch(e){}$("pvl").className=liked[lk(it)]?"on":""}
-function shareIt(){var it=Q[idx];if(!it)return;var u="https://pawed.io/reel/"+encodeURIComponent(it.slug)+"?r="+(it.ci+1);
+function shareIt(){var it=Q[idx];if(!it)return;var u=it.sid?("https://pawed.io/r/"+it.sid+"/"+(it.ci+1)+(L!=="he"?"?lang="+encodeURIComponent(L):"")):("https://pawed.io/reel/"+encodeURIComponent(it.slug)+"?r="+(it.ci+1));
  function done(){var t=$("pvtoast");t.className="pvt on";clearTimeout(tmr);tmr=setTimeout(function(){t.className="pvt"},2000)}
  try{navigator.clipboard.writeText(u).then(done,function(){fb(u,done)})}catch(e){fb(u,done)}}
 function fb(u,done){var t=document.createElement("textarea");t.value=u;t.style.position="fixed";t.style.opacity="0";document.body.appendChild(t);t.select();try{document.execCommand("copy")}catch(e){}t.remove();done()}

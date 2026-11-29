@@ -3536,6 +3536,23 @@ def handle_get(handler, path, qs):
     if path in ("/vidsum/v1", "/vidsum/v1/"):
         _serve(handler, V1_PAGE)
         return True
+    m_ = re.fullmatch(r"/r/([0-9a-z]{8})(?:/(\d{1,2}))?/?", path)          # short reel link: /r/<id> = the episode's reels, /r/<id>/<n> = reel n (opens fullscreen)
+    if m_:
+        slug = slug_for_sid(m_.group(1))
+        a = None
+        if slug:
+            try:
+                with open(os.path.join(ART_DIR, slug + ".json"), encoding="utf-8") as f:
+                    a = json.load(f)
+            except Exception:
+                a = None
+        if not a:
+            handler._json({"error": "not found"}, 404)
+        else:
+            q2 = dict(qs)
+            q2["r"] = [m_.group(2) or "0"]
+            _serve_article(handler, a, q2)
+        return True
     m_ = re.fullmatch(r"/a/([0-9a-z]{8})/?", path)
     if m_:
         slug = slug_for_sid(m_.group(1))
