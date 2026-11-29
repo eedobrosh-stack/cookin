@@ -4575,7 +4575,10 @@ def handle_post(handler, path, req):
         fn = {"sum": vidsum_gems.summarize, "reels": vidsum_gems.reels}.get(req.get("mode"), vidsum_gems.extract)
         def _run(ss):
             for sl in ss:
-                fn(sl)
+                res = fn(sl)
+                vidsum_gems._LAST[sl] = {"ok": bool(res[0]), "msg": str(res[1])[:300]} if isinstance(res, tuple) else res
+                if isinstance(res, tuple) and not res[0]:
+                    log(f"vidsum gems/reels run failed for {sl[:40]}: {str(res[1])[:200]}")
         threading.Thread(target=_run, args=(slugs,), daemon=True).start()
         handler._json({"ok": True, "started": slugs})
         return True
