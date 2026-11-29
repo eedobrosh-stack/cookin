@@ -3336,6 +3336,15 @@ def handle_get(handler, path, qs):
             pass
         handler._json(out)
         return True
+    if path == "/api/vidsum/consent":                     # the banner's Accept / Decline press, counted anonymously
+        try:
+            import traffic
+            if not rate_limited(handler, "consent", (20, 60)):
+                traffic.consent_click(handler, (qs.get("v") or [""])[0][:1])
+        except Exception:
+            pass
+        handler._json({"ok": True})
+        return True
     _set_geo_ctx(handler, qs)
     if _geo_get(handler, path, qs):
         return True

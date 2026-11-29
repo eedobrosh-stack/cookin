@@ -315,6 +315,7 @@ async function tickTraffic(){
     +'<div class="tile" style="--c:#8a4fd0"><b>'+ilE+' / '+ilL+'</b><span>ישראל: מאומתים מתוך טעינות ('+(ilL?Math.round(100*ilE/ilL)+'%':'-')+')</span></div>'
     +'<div class="tile" style="--c:#e0a100"><b>'+T.human_loads+'</b><span>טעינות שלא הוצהרו כבוט (כולל סורקים ושרתים בלי הצהרה; לא אנשים)</span></div>'
     +'<div class="tile" style="--c:#d33"><b>'+T.bot_loads+'</b><span>טעינות של בוטים מוצהרים ('+pct(T.bot_share)+' מכלל הטעינות)</span></div></div>'
+    +'<h3 style="margin:14px 0 4px;font-size:14px">באנר עוגיות (GDPR): '+(T.banner||0)+' טעינות עם באנר, '+(T.consent_yes||0)+' אישרו, '+(T.consent_no||0)+' דחו, '+(T.consent_no_loads||0)+' טעינות של מי שכבר דחה</h3>'+tbl(T.banner_countries||[],'מדינה','טעינות עם באנר')
     +'<p class="muted" style="font-size:12px;margin:0 0 8px">טעינה = פתיחת דף, לא אדם. מאומתים = היו אינטראקציה אמיתית (לא סקריפט) ובדיקת חומרה תקינה, ובמדינות GDPR גם אישור עוגיות.</p>'
     +'<div class="scroll"><table><thead><tr><th>יום (UTC)</th><th>לא הוצהרו כבוט</th><th>בוטים מוצהרים</th><th>מאומתים</th></tr></thead><tbody>'+per+'</tbody></table></div>'
     +'<h3 style="margin:14px 0 4px;font-size:14px">מדינות (טעינות שלא הוצהרו כבוט)</h3>'+tbl(T.human_countries,'מדינה','טעינות')

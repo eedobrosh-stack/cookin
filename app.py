@@ -506,8 +506,9 @@ def consent_banner(lang, with_link):
             '<button id="pcons-y" style="background:#e3222b;color:#fff;border:0;border-radius:999px;padding:8px 20px;font:inherit;font-weight:700;cursor:pointer">%s</button>'
             '<button id="pcons-n" style="background:transparent;color:#eee;border:1px solid #888;border-radius:999px;padding:8px 20px;font:inherit;font-weight:700;cursor:pointer">%s</button></div>'
             "<script>(function(){var b=document.getElementById('pcons');function set(v){document.cookie='pawed_consent='+v+';path=/;max-age=31536000;samesite=lax';}"
-            "document.getElementById('pcons-y').onclick=function(){set(1);location.reload()};"
-            "document.getElementById('pcons-n').onclick=function(){set(0);b.remove()};})();</script>" % (rtl, t[0], link, t[1], t[2]))
+            "function ping(v){try{fetch('/api/vidsum/consent?v='+v,{keepalive:true,cache:'no-store'})}catch(e){}}"
+            "document.getElementById('pcons-y').onclick=function(){ping(1);set(1);setTimeout(function(){location.reload()},150)};"
+            "document.getElementById('pcons-n').onclick=function(){ping(0);set(0);b.remove()};})();</script>" % (rtl, t[0], link, t[1], t[2]))
 
 
 PAWED_GA_ID = "G-JHRSTQ084Y"                  # GA4 property "Pawed" (stream pawed.io), separate from Jarcud
@@ -964,7 +965,7 @@ class Handler(SimpleHTTPRequestHandler):
         body = self._ga(brand_html(body, self._is_pawed_host()))
         if self._inject_ga():
             try:
-                traffic.record(self, self.path.split("?")[0], b"googletagmanager" in body or b"gtag" in body)
+                traffic.record(self, self.path.split("?")[0], b"googletagmanager" in body or b"gtag" in body, self._consent())
             except Exception:
                 pass
         self.send_response(200)
@@ -1099,13 +1100,13 @@ class Handler(SimpleHTTPRequestHandler):
             return
         host_ = (self.headers.get("Host") or "").split(":")[0].lower()
         if host_ == "cookin.jarcud.com" and (p.startswith(("/vidsum/art", "/vidsum/news", "/vidsum/v1", "/vidsum/sources", "/vidsum/logs", "/vidsum/terms", "/vidsum/privacy", "/vidsum/takedown", "/vidsum/pawed", "/vidsum/cover", "/vidsum/addep", "/vidsum/geo", "/vidsum/globalux", "/vidsum/bookmarks", "/vidsum/stats", "/vidsum/charts", "/vidsum/err", "/vidsum/index", "/a/", "/vidsum/i18n.js", "/api/vidsum/catalog/", "/api/vidsum/admin/"))
-                                             or p in ("/vidsum", "/vidsum/", "/api/vidsum/sources", "/api/vidsum/logs", "/api/vidsum/news", "/api/vidsum/charts", "/api/vidsum/charts/options", "/api/vidsum/live", "/api/vidsum/cooking", "/api/vidsum/me", "/api/vidsum/rating", "/api/vidsum/lang", "/api/vidsum/geo", "/api/vidsum/eng", "/api/vidsum/bookmarks", "/api/vidsum/bookmarks/items", "/api/vidsum/links/todo", "/api/vidsum/links/audit",
+                                             or p in ("/vidsum", "/vidsum/", "/api/vidsum/sources", "/api/vidsum/logs", "/api/vidsum/news", "/api/vidsum/charts", "/api/vidsum/charts/options", "/api/vidsum/live", "/api/vidsum/cooking", "/api/vidsum/me", "/api/vidsum/rating", "/api/vidsum/lang", "/api/vidsum/geo", "/api/vidsum/eng", "/api/vidsum/consent", "/api/vidsum/bookmarks", "/api/vidsum/bookmarks/items", "/api/vidsum/links/todo", "/api/vidsum/links/audit",
                                                       "/api/vidsum/articles", "/api/vidsum/job")):
             # Google sign-in is registered for cookin.jarcud.com only, so the sources editor is also reachable here
             qs = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
             if vidsum_articles.handle_get(self, p, qs):
                 return
-        if (self._is_main_host() or self._is_pawed_host()) and (p.startswith(("/vidsum/art", "/vidsum/news", "/vidsum/v1", "/vidsum/sources", "/vidsum/logs", "/vidsum/terms", "/vidsum/privacy", "/vidsum/takedown", "/vidsum/pawed", "/vidsum/cover", "/vidsum/addep", "/vidsum/geo", "/vidsum/globalux", "/vidsum/bookmarks", "/vidsum/stats", "/vidsum/charts", "/vidsum/err", "/vidsum/index", "/a/", "/moment/", "/vidsum/i18n.js", "/api/vidsum/catalog/", "/api/vidsum/admin/")) or p in ("/vidsum", "/vidsum/", "/api/vidsum/sources", "/api/vidsum/logs", "/api/vidsum/articles", "/api/vidsum/job", "/api/vidsum/news", "/api/vidsum/charts", "/api/vidsum/charts/options", "/api/vidsum/live", "/api/vidsum/cooking", "/api/vidsum/me", "/api/vidsum/rating", "/api/vidsum/lang", "/api/vidsum/geo", "/api/vidsum/eng", "/api/vidsum/bookmarks", "/api/vidsum/bookmarks/items", "/api/vidsum/links/todo", "/api/vidsum/links/audit", "/api/vidsum/channels", "/api/vidsum/diag", "/api/vidsum/index", "/api/vidsum/index/entry", "/api/vidsum/relay/queue", "/api/vidsum/relay/sources")):
+        if (self._is_main_host() or self._is_pawed_host()) and (p.startswith(("/vidsum/art", "/vidsum/news", "/vidsum/v1", "/vidsum/sources", "/vidsum/logs", "/vidsum/terms", "/vidsum/privacy", "/vidsum/takedown", "/vidsum/pawed", "/vidsum/cover", "/vidsum/addep", "/vidsum/geo", "/vidsum/globalux", "/vidsum/bookmarks", "/vidsum/stats", "/vidsum/charts", "/vidsum/err", "/vidsum/index", "/a/", "/moment/", "/vidsum/i18n.js", "/api/vidsum/catalog/", "/api/vidsum/admin/")) or p in ("/vidsum", "/vidsum/", "/api/vidsum/sources", "/api/vidsum/logs", "/api/vidsum/articles", "/api/vidsum/job", "/api/vidsum/news", "/api/vidsum/charts", "/api/vidsum/charts/options", "/api/vidsum/live", "/api/vidsum/cooking", "/api/vidsum/me", "/api/vidsum/rating", "/api/vidsum/lang", "/api/vidsum/geo", "/api/vidsum/eng", "/api/vidsum/consent", "/api/vidsum/bookmarks", "/api/vidsum/bookmarks/items", "/api/vidsum/links/todo", "/api/vidsum/links/audit", "/api/vidsum/channels", "/api/vidsum/diag", "/api/vidsum/index", "/api/vidsum/index/entry", "/api/vidsum/relay/queue", "/api/vidsum/relay/sources")):
             qs = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
             if vidsum_articles.handle_get(self, p, qs):
                 return

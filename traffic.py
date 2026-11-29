@@ -52,7 +52,7 @@ def _row():
     return r
 
 
-def record(handler, path, ga_served):
+def record(handler, path, ga_served, consent=None):
     """One HTML page load. Humans are counted without any IP; bot IPs are kept (top few) to spot datacenters."""
     global _dirty
     h = handler.headers
@@ -72,6 +72,23 @@ def record(handler, path, ga_served):
             _bump(r["bot_ip"], _ip(h))
         if ga_served:
             _bump(r, "ga_served")
+        if not bot and consent in ("ask", "no"):            # a person in a consent country: banner shown (no choice yet) or earlier decline
+            _bump(r, "banner" if consent == "ask" else "consent_no_loads")
+            _bump(r.setdefault("banner_country", {}), cc)
+        _dirty = True
+    _flush()
+
+
+def consent_click(handler, v):
+    """The visitor pressed Accept (1) or Decline (0) on the banner."""
+    global _dirty
+    ua = handler.headers.get("User-Agent") or ""
+    if is_bot_ua(ua) or not (handler.headers.get("Accept-Language") or ""):
+        return
+    with LOCK:
+        r = _row()
+        _bump(r, "consent_yes" if v == "1" else "consent_no")
+        _bump(r.setdefault("consent_country", {}), ((handler.headers.get("CF-IPCountry") or "?").upper()) + (" yes" if v == "1" else " no"))
         _dirty = True
     _flush()
 
@@ -129,8 +146,8 @@ def _flush(force=False):
 def report(days=7):
     _flush(True)
     ds = sorted(_D)[-days:]
-    tot = {"human": 0, "bot": 0, "engaged": 0, "eng_rejected": 0, "ga_served": 0}
-    agg = {k: {} for k in ("country", "bot_country", "device", "eng_device", "eng_country", "rej_country", "ua", "bot_ip", "hours", "paths", "verdict", "gpu", "sizes")}
+    tot = {"human": 0, "bot": 0, "engaged": 0, "eng_rejected": 0, "ga_served": 0, "banner": 0, "consent_yes": 0, "consent_no": 0, "consent_no_loads": 0}
+    agg = {k: {} for k in ("country", "bot_country", "device", "eng_device", "eng_country", "rej_country", "ua", "bot_ip", "hours", "paths", "verdict", "gpu", "sizes", "banner_country", "consent_country")}
     for d in ds:
         r = _D[d]
         for k in tot:
@@ -145,4 +162,4 @@ def report(days=7):
             "per_day": {d: {k: _D[d].get(k, 0) for k in ("human", "bot", "engaged")} for d in ds},
             "eng_by_day": {d: dict(sorted(_D[d].get("eng_country", {}).items(), key=lambda kv: -kv[1])[:12]) for d in ds},
             "human_countries": top(agg["country"]), "bot_countries": top(agg["bot_country"]), "device_human": top(agg["device"]), "device_engaged": top(agg["eng_device"]), "eng_countries": top(agg["eng_country"]), "rej_countries": top(agg["rej_country"]),
-            "verdicts": top(agg["verdict"]), "gpus": top(agg["gpu"], 20), "screens": top(agg["sizes"], 15), "top_uas": top(agg["ua"], 25), "top_bot_ips": top(agg["bot_ip"], 15), "hours_utc": sorted(agg["hours"].items()), "top_paths": top(agg["paths"], 15)}
+            "verdicts": top(agg["verdict"]), "gpus": top(agg["gpu"], 20), "screens": top(agg["sizes"], 15), "top_uas": top(agg["ua"], 25), "top_bot_ips": top(agg["bot_ip"], 15), "banner": tot["banner"], "consent_yes": tot["consent_yes"], "consent_no": tot["consent_no"], "consent_no_loads": tot["consent_no_loads"], "banner_countries": top(agg["banner_country"]), "consent_countries": top(agg["consent_country"]), "hours_utc": sorted(agg["hours"].items()), "top_paths": top(agg["paths"], 15)}
