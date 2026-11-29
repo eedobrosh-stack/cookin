@@ -1355,18 +1355,39 @@ def index_html():
 
 
 
+import html as _html
 import vidsum_render
 import vidsum_feeds
 DISCLAIMER = "הדברים המובאים הם של המרואיינים ולא נבדקו. הכתבה נערכה אוטומטית מתוך תמלול של השיחה."
 
 
-def render_article(a, lang="he", platform="", admin=False):
+def _serve_article(handler, a, qs):
+    lang = request_lang(handler, qs)
+    if lang != "he" and a.get("blocks") and not a.get("en"):
+        import vidsum_translate
+        vidsum_translate.want(a["slug"])                       # not translated yet: do this one next
+    elif lang in pawed_i18n.ALL and a.get("blocks") and not (a.get("tr") or {}).get(lang):
+        import vidsum_translate
+        vidsum_translate.want_lang(a["slug"], lang)            # this language edition does not exist yet (recent articles only)
+    try:
+        pf = viewer_platform(handler, current_user(handler))
+    except Exception:
+        pf = ""
+    _u = current_user(handler)
+    try:
+        rr = int((qs.get("r") or ["0"])[0])
+    except ValueError:
+        rr = 0
+    handler._html(render_article(a, lang, pf, admin=bool(_u and _u.get("admin")), reel_r=max(0, rr - 1) if rr else 0), "no-store")
+
+
+def render_article(a, lang="he", platform="", admin=False, reel_r=0):
     if a.get("blocks"):
         ch = next((c for c in _load_ch()["channels"] if c["id"] == a.get("source_id")), None)
         blk, ms = "", None
         try:
             import vidsum_gems
-            blk, ms = vidsum_gems.article_player_html(a, lang)
+            blk, ms = vidsum_gems.article_player_html(a, lang, reel_r)
         except Exception as e:
             log(f"article moments failed: {str(e)[:120]}")
         html = vidsum_render.render(a, news_items(), base="", disclaimer=a.get("disclaimer") or DISCLAIMER, lang=lang, platform=platform,
@@ -1376,6 +1397,10 @@ def render_article(a, lang="he", platform="", admin=False):
                 if anchor in html:
                     html = html.replace(anchor, blk + anchor, 1)
                     break
+            if reel_r and ms and 0 <= reel_r < len(ms):                         # a shared single reel: the link preview names that moment
+                ct = ms[reel_r]["t"]
+                html = re.sub(r'(<meta property="og:title" content=")[^"]*', lambda m: m.group(1) + _html.escape(ct), html, count=1)
+                html = re.sub(r'(<meta property="og:description" content=")[^"]*', lambda m: m.group(1) + _html.escape(a.get("title") or ""), html, count=1)
         if admin and a.get("gems"):                          # Golden moments: admin preview only
             try:
                 import vidsum_gems
@@ -3377,20 +3402,33 @@ def handle_get(handler, path, qs):
         else:
             handler._json({"error": "not found"}, 404)
         return True
-    if path.startswith("/reel/"):                         # the best moments of one episode, played back to back from YouTube
+    if path.startswith("/reel/"):                         # one episode's reels: the deck (embed=1) or the merged page (deck on top, article below)
         rs = urllib.parse.unquote(path[len("/reel/"):]).strip("/")
-        pg = None
+        a = None
         if rs and "/" not in rs and ".." not in rs:
             try:
-                import vidsum_gems
                 with open(os.path.join(ART_DIR, rs + ".json"), encoding="utf-8") as f:
-                    pg = vidsum_gems.reel_html(json.load(f), request_lang(handler, qs), embed=(qs.get("embed") or [""])[0] == "1")
+                    a = json.load(f)
             except Exception as ex:
                 log(f"reel page failed: {_scrub(str(ex))[:160]}")
-        if pg:
-            handler._html(pg, "no-store")
-        else:
+        if not a:
             handler._json({"error": "reel not found"}, 404)
+        elif (qs.get("embed") or [""])[0] == "1":
+            import vidsum_deck
+            try:
+                r0 = int((qs.get("r") or ["0"])[0])
+            except ValueError:
+                r0 = 0
+            base = (qs.get("b") or [""])[0]
+            if not base.startswith("https://pawed.io/reel/"):
+                base = "https://pawed.io/reel/" + urllib.parse.quote(a["slug"])
+            pg = vidsum_deck.deck_html(a, request_lang(handler, qs), r0, base)
+            if pg:
+                handler._html(pg, "no-store")
+            else:
+                handler._json({"error": "no reels"}, 404)
+        else:
+            _serve_article(handler, a, qs)
         return True
     if path.startswith("/moment/"):                       # one golden moment as its own shareable page
         mm = re.fullmatch(r"/moment/([^/]+)/(\d{1,2})(\.png|/)?", path)
@@ -3434,19 +3472,7 @@ def handle_get(handler, path, qs):
         if not a:
             handler._json({"error": "article not found"}, 404)
         else:
-            lang = request_lang(handler, qs)
-            if lang != "he" and a.get("blocks") and not a.get("en"):
-                import vidsum_translate
-                vidsum_translate.want(a["slug"])                       # not translated yet: do this one next
-            elif lang in pawed_i18n.ALL and a.get("blocks") and not (a.get("tr") or {}).get(lang):
-                import vidsum_translate
-                vidsum_translate.want_lang(a["slug"], lang)            # this language edition does not exist yet (recent articles only)
-            try:
-                pf = viewer_platform(handler, current_user(handler))
-            except Exception:
-                pf = ""
-            _u = current_user(handler)
-            handler._html(render_article(a, lang, pf, admin=bool(_u and _u.get("admin"))), "no-store")
+            _serve_article(handler, a, qs)
         return True
     if path in ("/vidsum", "/vidsum/"):
         _serve(handler, NEWS_PAGE, default_lang(handler), _geo_preview(qs))
@@ -3912,6 +3938,18 @@ def handle_get(handler, path, qs):
             if sn:
                 r["snip"], r["hl"] = sn["t"], sn["hl"]
         handler._json({"ok": True, "lang": ul, "entry": info, "articles": rows, "total": total, "offset": off})
+        return True
+    if path == "/api/vidsum/reelcaps":
+        import vidsum_deck
+        sl = (qs.get("slug") or [""])[0]
+        out = None
+        if sl and "/" not in sl and ".." not in sl:
+            try:
+                with open(os.path.join(ART_DIR, sl + ".json"), encoding="utf-8") as f:
+                    out = vidsum_deck.reel_caps(json.load(f), request_lang(handler, qs))
+            except Exception as ex:
+                log(f"reelcaps failed: {_scrub(str(ex))[:160]}")
+        handler._json({"ok": True, "caps": ({str(k): v for k, v in enumerate(out)} if out else None)})
         return True
     if path == "/api/vidsum/moments":
         import vidsum_gems

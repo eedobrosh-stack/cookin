@@ -733,8 +733,8 @@ def moments_feed(limit=40):
     return rows
 
 
-def article_player_html(a, lang="he"):
-    """-> (html block, moments list) for an article page: the reel player embedded above the key points, plus the clip list the render uses for per-section chips."""
+def article_player_html(a, lang="he", r=0):
+    """-> (html block, moments list) for an article page: the reels deck (an iframe of /reel/<slug>?embed=1) plus the clip list the render uses for per-section chips."""
     import html as H
     import urllib.parse
     if a.get("kind") == "rss" or not re.fullmatch(r"[\w-]{11}", a.get("vid") or "") or not a.get("reels"):
@@ -745,12 +745,15 @@ def article_player_html(a, lang="he"):
     he = lang == "he"
     nd = va.vidsum_render.nodash
     ms = [{"s": a["reels"][i].get("ps", a["reels"][i]["cs"]), "t": nd(a["reels"][i].get("t") if he and a["reels"][i].get("t") else (a["reels"][i].get("te") or a["reels"][i].get("t") or ""))} for i in picks]
-    u = "/reel/" + urllib.parse.quote(a["slug"]) + "?embed=1" + ("" if he else "&lang=" + lang)
+    q = urllib.parse.quote(a["slug"])
+    u = f"/reel/{q}?embed=1&lang={urllib.parse.quote(lang)}&r={max(0, int(r))}&b=" + urllib.parse.quote("https://pawed.io/reel/" + q, safe="")
     head = "רגעים מהפרק" if he else "Moments from this episode"
     blk = (f'<section id="pawed-moments" style="margin:0 0 26px"><h4 style="margin:0 0 8px;font-size:14px;color:#6d3fc9">{H.escape(head)}</h4>'
-           f'<iframe id="pawed-mo-f" src="{H.escape(u)}" title="{H.escape(head)}" allow="autoplay; encrypted-media; fullscreen" loading="lazy" '
-           'style="width:100%;height:640px;border:0;display:block"></iframe>'
-           '<script>(function(){var f=document.getElementById("pawed-mo-f");addEventListener("message",function(m){if(m.source===f.contentWindow&&m.data&&m.data.pawedReelH)f.style.height=m.data.pawedReelH+"px"});'
+           f'<iframe id="pawed-mo-f" src="{H.escape(u)}" title="{H.escape(head)}" allow="autoplay; encrypted-media; fullscreen" '
+           'style="width:100%;height:420px;border:0;display:block"></iframe>'
+           '<script>(function(){var f=document.getElementById("pawed-mo-f");addEventListener("message",function(m){if(m.source!==f.contentWindow||!m.data)return;'
+           'if(m.data.pawedReelH)f.style.height=m.data.pawedReelH+"px";'
+           'if(m.data.pawedReelR){try{history.replaceState(null,"",location.pathname+"?r="+m.data.pawedReelR)}catch(e){}}});'
            'document.addEventListener("click",function(e){var c=e.target.closest&&e.target.closest(".mchip");if(!c)return;e.preventDefault();'
            'document.getElementById("pawed-moments").scrollIntoView({behavior:"smooth",block:"start"});f.contentWindow.postMessage({pawedReelGo:+c.dataset.i},"*")})})();</script></section>')
     return blk, ms
