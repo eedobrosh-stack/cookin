@@ -492,7 +492,7 @@ def reel_html(a, lang="he", n=4):
            "*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.55 system-ui,-apple-system,sans-serif}"
            ".w{max-width:720px;margin:0 auto;padding:20px 16px 48px}.k{font-size:13px;color:var(--muted);margin:0 0 12px}.k a{color:var(--ac);font-weight:700;text-decoration:none}"
            "h1{font-size:24px;line-height:1.3;margin:0 0 4px}.src{color:var(--muted);font-size:15px;margin:0 0 14px}"
-           ".stage{position:relative;padding-top:56.25%;background:#000;border-radius:12px;overflow:hidden}.stage>div,.stage iframe{position:absolute;inset:0;width:100%;height:100%}"
+           ".stage{position:relative;padding-top:56.25%;background:#000;border-radius:12px;overflow:hidden}.stage>div,.stage iframe,#cover{position:absolute;inset:0;width:100%;height:100%}"
            "#cover{display:flex;align-items:center;justify-content:center;background:#000 center/cover no-repeat;cursor:pointer;border:0;padding:0}"
            "#cover span{background:var(--ac);color:#fff;font-weight:700;font-size:20px;padding:14px 28px;border-radius:999px;box-shadow:0 4px 18px rgba(0,0,0,.4)}"
            ".bar{display:flex;gap:6px;margin:12px 0}.bar i{flex:1;height:5px;border-radius:3px;background:var(--line);transition:background .2s}.bar i.on{background:var(--ac)}.bar i.dn{background:#8d7bd6}"
