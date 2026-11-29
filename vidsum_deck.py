@@ -249,7 +249,7 @@ VIEWER_CSS = """<style>
 .pvw{position:fixed;inset:0;z-index:2147483000;background:#000;color:#fff;display:none;align-items:center;justify-content:center;font-family:system-ui,-apple-system,Arial,sans-serif;touch-action:none;overscroll-behavior:contain}
 .pvw.on{display:flex}
 .pvx{position:absolute;z-index:3;top:max(14px,env(safe-area-inset-top));inset-inline-start:14px;width:44px;height:44px;border-radius:50%;border:0;background:rgba(255,255,255,.16);color:#fff;font-size:22px;cursor:pointer}
-.pvs{width:min(100vw,900px,calc((100vh - 190px) * 16 / 9));display:flex;flex-direction:column;gap:12px}
+.pvs{width:min(100vw,900px,calc((100vh - 320px) * 16 / 9));display:flex;flex-direction:column;gap:12px}
 .pvs.up{animation:pvu .26s ease-out}.pvs.dn{animation:pvd .26s ease-out}
 @keyframes pvu{from{transform:translateY(60px);opacity:.2}to{transform:none;opacity:1}}@keyframes pvd{from{transform:translateY(-60px);opacity:.2}to{transform:none;opacity:1}}
 .pvb{position:relative;aspect-ratio:16/9;background:#111;border-radius:12px;overflow:hidden}
@@ -258,17 +258,18 @@ VIEWER_CSS = """<style>
 .pvtap i{display:none;width:72px;height:72px;border-radius:50%;background:rgba(0,0,0,.55);align-items:center;justify-content:center}
 .pvtap i::before{content:"";border-style:solid;border-width:14px 0 14px 23px;border-color:transparent transparent transparent #fff;margin-left:6px}
 .pvtap.paused i{display:flex}
-.pvcc{position:absolute;z-index:3;inset-inline:0;bottom:14px;display:flex;justify-content:center;pointer-events:none;padding:0 6%}
-.pvcc span{background:rgba(0,0,0,.76);color:#fff;font-size:clamp(14px,2.3vw,19px);line-height:1.35;padding:3px 11px;border-radius:6px;text-align:center}.pvcc span:empty{display:none}
+.pvcc{min-height:4.2em;display:flex;justify-content:center;align-items:flex-start;padding:0 6px}
+.pvcc span{color:#fff;font-size:clamp(16px,2.8vw,22px);line-height:1.4;text-align:center;font-weight:600}
+.pvm{padding:0 6px;text-align:center}.pvm span{color:#9a9a9a;font-size:13px}
 .pvp{position:absolute;z-index:3;inset-inline:0;bottom:0;height:3px;background:rgba(255,255,255,.25)}.pvp i{display:block;height:100%;width:0;background:#fff}
-.pvi{padding:0 6px}.pvi b{display:block;font-size:clamp(16px,2.6vw,21px);line-height:1.35}.pvi span{display:block;color:#b9b9b9;font-size:14px;margin-top:3px}
+.pvi{padding:0 6px}.pvi b{display:block;font-size:clamp(17px,2.8vw,22px);line-height:1.35}
 .pvr{position:absolute;z-index:3;bottom:max(90px,env(safe-area-inset-bottom));inset-inline-end:max(12px,calc(50vw - min(50vw,450px) - 76px));display:flex;flex-direction:column;gap:18px;align-items:center}
 .pvr button{width:52px;height:52px;border-radius:50%;border:0;background:rgba(255,255,255,.16);color:#fff;cursor:pointer;display:flex;align-items:center;justify-content:center}
 .pvr button svg{width:26px;height:26px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
 .pvr button.on{background:#fff;color:#1877f2}.pvr button.on svg{fill:currentColor}
 .pvr small{display:block;text-align:center;font-size:12px;margin-top:-12px;color:#ddd}
 .pvt{position:absolute;z-index:4;left:50%;bottom:40px;transform:translateX(-50%);background:rgba(255,255,255,.95);color:#111;font-weight:700;padding:9px 18px;border-radius:999px;opacity:0;pointer-events:none;transition:opacity .2s}.pvt.on{opacity:1}
-@media(max-width:700px){.pvb{border-radius:0}.pvs{width:100vw}.pvi{padding:0 16px 0 70px}}
+@media(max-width:700px){.pvb{border-radius:0}.pvs{width:100vw}.pvi{padding:0 16px 0 70px}.pvcc{padding:0 16px}.pvm{padding:0 16px}}
 </style>"""
 
 VIEWER_JS = r"""(function(){
@@ -277,7 +278,7 @@ function strs(){HE=L==="he";S={copied:HE?"הקישור הועתק":"Link copied"
 var Q=[],idx=0,seen=[],fetching=0,noMore=0,want=0,P=null,ready=0,el=null,open=0,pushed=0,lock=0,tmr=0,CAP={},liked={};
 try{liked=JSON.parse(localStorage.getItem("pawed_likes")||"{}")}catch(e){}
 function build(){strs();el=document.createElement("div");el.className="pvw";el.id="pvw";el.setAttribute("role","dialog");el.setAttribute("aria-modal","true");
- el.innerHTML='<button class="pvx" id="pvx" type="button" aria-label="'+S.close+'">✕</button><div class="pvs" id="pvs"><div class="pvb"><div id="pvpl"></div><div class="pvcc"><span id="pvcc"></span></div><div class="pvtap" id="pvtap"><i></i></div><div class="pvp"><i id="pvbar"></i></div></div><div class="pvi" dir="auto"><b id="pvt"></b><span id="pvm"></span></div></div>'
+ el.innerHTML='<button class="pvx" id="pvx" type="button" aria-label="'+S.close+'">\u2715</button><div class="pvs" id="pvs"><div class="pvi" dir="auto"><b id="pvt"></b></div><div class="pvb"><div id="pvpl"></div><div class="pvtap" id="pvtap"><i></i></div><div class="pvp"><i id="pvbar"></i></div></div><div class="pvcc" dir="auto"><span id="pvcc"></span></div><div class="pvm" dir="auto"><span id="pvm"></span></div></div>'
  +'<div class="pvr"><button id="pvl" type="button" aria-label="'+S.like+'"><svg viewBox="0 0 24 24"><path d="M7 11v9H4a1 1 0 01-1-1v-7a1 1 0 011-1h3zM7 11l4-8a2.2 2.2 0 012.2 2.6L12.6 9H19a2 2 0 012 2.3l-1.3 7A2 2 0 0117.7 20H7"/></svg></button>'
  +'<button id="pvsh" type="button" aria-label="'+S.share+'"><svg viewBox="0 0 24 24"><path d="M14 4l7 7-7 7v-4c-6 0-10 1-12 5 1-7 5-11 12-12V4z"/></svg></button></div><div class="pvt" id="pvtoast">'+S.copied+'</div>';
  document.body.appendChild(el);
