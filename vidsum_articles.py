@@ -1363,8 +1363,19 @@ DISCLAIMER = "הדברים המובאים הם של המרואיינים ולא 
 def render_article(a, lang="he", platform="", admin=False):
     if a.get("blocks"):
         ch = next((c for c in _load_ch()["channels"] if c["id"] == a.get("source_id")), None)
+        blk, ms = "", None
+        try:
+            import vidsum_gems
+            blk, ms = vidsum_gems.article_player_html(a, lang)
+        except Exception as e:
+            log(f"article moments failed: {str(e)[:120]}")
         html = vidsum_render.render(a, news_items(), base="", disclaimer=a.get("disclaimer") or DISCLAIMER, lang=lang, platform=platform,
-                                    audio=audio_lang(a, ch))
+                                    audio=audio_lang(a, ch), moments=ms)
+        if blk:
+            for anchor in ('<div class="keybox"', '<div class="body">'):
+                if anchor in html:
+                    html = html.replace(anchor, blk + anchor, 1)
+                    break
         if admin and a.get("gems"):                          # Golden moments: admin preview only
             try:
                 import vidsum_gems
@@ -3373,7 +3384,7 @@ def handle_get(handler, path, qs):
             try:
                 import vidsum_gems
                 with open(os.path.join(ART_DIR, rs + ".json"), encoding="utf-8") as f:
-                    pg = vidsum_gems.reel_html(json.load(f), request_lang(handler, qs))
+                    pg = vidsum_gems.reel_html(json.load(f), request_lang(handler, qs), embed=(qs.get("embed") or [""])[0] == "1")
             except Exception as ex:
                 log(f"reel page failed: {_scrub(str(ex))[:160]}")
         if pg:

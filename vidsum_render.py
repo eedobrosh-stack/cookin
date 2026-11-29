@@ -63,6 +63,7 @@ figure{margin:0 0 24px}
 figure img{width:100%;display:block;aspect-ratio:16/9;object-fit:cover;background:#222}
 .imgw{position:relative;overflow:hidden;aspect-ratio:16/9;background:#222}.imgw::before{content:"";position:absolute;inset:-34px;background:var(--img) center/cover no-repeat;filter:blur(26px) brightness(.82) saturate(1.1)}.imgw img{position:relative;display:block;width:100%!important;height:100%!important;aspect-ratio:auto!important;object-fit:contain!important;background:none!important}
 figcaption{font-size:12px;color:#888;padding-top:8px;font-style:italic}
+.mchip{display:inline-block;margin-inline-start:8px;padding:1px 10px;border-radius:999px;background:#6d3fc9;color:#fff!important;font-size:12px;font-weight:700;text-decoration:none;vertical-align:middle;max-width:60%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .keybox{background:rgba(255,255,255,.6);border-right:4px solid var(--red);padding:16px 20px;margin:0 0 26px}
 .keybox h4{margin:0 0 8px;font-size:14px;color:var(--red)}
 .keybox ul{margin:0;padding-inline-start:20px}.keybox li{margin:4px 0;line-height:1.5;font-size:15px}
@@ -392,7 +393,7 @@ def _overlay_en(a):
     return b, True
 
 
-def render(a, latest=(), base="", disclaimer="", lang="he", platform="", audio=""):
+def render(a, latest=(), base="", disclaimer="", lang="he", platform="", audio="", moments=None):
     """a: article dict. latest: [{slug,title,topic,vid,channel}] newest first. base: URL prefix ('' on the server)."""
     en = lang != "he"                       # every non-Hebrew edition reads left to right and uses the English text until its own exists
     S = pawed_i18n.strings_for(lang, STR["en"]) if lang in pawed_i18n.ALL else STR["en" if en else "he"]
@@ -475,12 +476,21 @@ def render(a, latest=(), base="", disclaimer="", lang="he", platform="", audio="
         out.append(f'<div class="keybox"><h4>{S["key"]}</h4><ul>' + "".join(f"<li>{e(k)}</li>" for k in a["key_points"]) + "</ul></div>")
     out.append('<div class="body">')
     qn = 0
-    for b in a["blocks"]:
+    chip = {}                                           # block index -> moment index: a moment's chip sits after the last timestamped paragraph that starts at or before it
+    for mi, m in enumerate(moments or []):
+        last = None
+        for bi, b in enumerate(a["blocks"]):
+            if b["type"] == "p" and b.get("ts") and (_ts_sec(b["ts"]) or 0) <= m["s"] + 20:
+                last = bi
+        if last is not None and last not in chip:
+            chip[last] = mi
+    for bi, b in enumerate(a["blocks"]):
         t = b["type"]
         if t == "h2":
             out.append(f'<h2>{e(b["text"])}</h2>')
         elif t == "p":
-            out.append(f'<p>{e(b["text"])}{ts_link(b.get("ts"))}</p>')
+            mc = (f'<a class="mchip" href="#pawed-moments" data-i="{chip[bi]}">&#9654; {e(moments[chip[bi]]["t"])}</a>' if bi in chip else "")
+            out.append(f'<p>{e(b["text"])}{ts_link(b.get("ts"))}{mc}</p>')
         elif t == "quote":
             out.append(f'<blockquote class="pull{" alt" if qn % 2 else ""}" style="margin-block:6px 14px"><q>{e(b["text"])}</q>'
                        f'<cite>{e(b.get("speaker", ""))}{ts_link(b.get("ts"))}</cite></blockquote>')

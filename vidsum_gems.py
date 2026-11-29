@@ -613,7 +613,7 @@ def reel_picks(a, n=4):
     return "gems", (with_sum if len(with_sum) >= n else order)[:n]
 
 
-def reel_html(a, lang="he", n=4):
+def reel_html(a, lang="he", n=4, embed=False):
     """Public reel page: the best moments of one episode played back to back from the original YouTube video (embedded, nothing hosted)."""
     import html as H
     import urllib.parse
@@ -661,6 +661,9 @@ def reel_html(a, lang="he", n=4):
            "ol li.on{border-color:var(--ac)}ol li small{display:block;color:var(--muted);font-size:14px;margin-top:2px}"
            "#end{display:none;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px 18px;margin:0 0 20px}#end a.b{display:inline-block;text-decoration:none;margin:8px 8px 0 0}"
            ".ft{font-size:13px;color:var(--muted)}</style>")
+    if embed:                                                      # inside an article: no page chrome, light palette, reports its height to the parent
+        css = css.replace("@media(prefers-color-scheme:dark){:root{--ink:#ece9e1;--muted:#a39d92;--bg:#171614;--card:#1f1e1b;--line:#35332e;--ac:#a98bf0}}", "")
+        css = css.replace("</style>", "body{background:transparent}.w{padding:0 0 8px;max-width:none}.k,h1,.src,.ft{display:none}.cap{min-height:70px}</style>")
     import json as _j
     data = _j.dumps({"vid": a["vid"], "intro": intro, "clips": clips, "of": L["of"], "next": L["next"]}, ensure_ascii=False).replace("</", "<\\/")
     items = "".join(f'<li data-i="{k}"><b>{e(c["t"])}</b><small>{e(_fmt(int(c["s"])))}</small></li>' for k, c in enumerate(clips))
@@ -697,7 +700,11 @@ def reel_html(a, lang="he", n=4):
             'if(!ready&&!document.querySelector("#pl iframe")&&$("cover").style.display!=="none"){$("cover").style.display="none";k=+t.dataset.i;show(k);boot(1);return}go(+t.dataset.i)};'
             '$("cp").onclick=function(){var u=location.href.split("#")[0];if(navigator.share){navigator.share({url:u}).catch(function(){});return}'
             'try{navigator.clipboard.writeText(u).then(function(){$("cp").textContent="\\u2713"})}catch(e){prompt("",u)}};'
-            'show(0)})();</script></body></html>')
+            'show(0);'
+            + ('function H(){parent.postMessage({pawedReelH:document.querySelector(".w").offsetHeight+8},"*")}addEventListener("load",H);addEventListener("resize",H);'
+               'new MutationObserver(H).observe(document.body,{subtree:true,childList:true,attributes:true});'
+               'addEventListener("message",function(m){var d=m.data;if(d&&typeof d.pawedReelGo==="number"){var l=$("ls").children[d.pawedReelGo];if(l)l.click()}});' if embed else '')
+            + '})();</script></body></html>')
     return page
 
 
@@ -724,3 +731,26 @@ def moments_feed(limit=40):
             break
     _MOM["t"], _MOM["rows"] = time.time(), rows
     return rows
+
+
+def article_player_html(a, lang="he"):
+    """-> (html block, moments list) for an article page: the reel player embedded above the key points, plus the clip list the render uses for per-section chips."""
+    import html as H
+    import urllib.parse
+    if a.get("kind") == "rss" or not re.fullmatch(r"[\w-]{11}", a.get("vid") or "") or not a.get("reels"):
+        return "", None
+    src, picks = reel_picks(a, 4)
+    if src != "reels" or not picks:
+        return "", None
+    he = lang == "he"
+    nd = va.vidsum_render.nodash
+    ms = [{"s": a["reels"][i].get("ps", a["reels"][i]["cs"]), "t": nd(a["reels"][i].get("t") if he and a["reels"][i].get("t") else (a["reels"][i].get("te") or a["reels"][i].get("t") or ""))} for i in picks]
+    u = "/reel/" + urllib.parse.quote(a["slug"]) + "?embed=1" + ("" if he else "&lang=" + lang)
+    head = "רגעים מהפרק" if he else "Moments from this episode"
+    blk = (f'<section id="pawed-moments" style="margin:0 0 26px"><h4 style="margin:0 0 8px;font-size:14px;color:#6d3fc9">{H.escape(head)}</h4>'
+           f'<iframe id="pawed-mo-f" src="{H.escape(u)}" title="{H.escape(head)}" allow="autoplay; encrypted-media; fullscreen" loading="lazy" '
+           'style="width:100%;height:640px;border:0;display:block"></iframe>'
+           '<script>(function(){var f=document.getElementById("pawed-mo-f");addEventListener("message",function(m){if(m.source===f.contentWindow&&m.data&&m.data.pawedReelH)f.style.height=m.data.pawedReelH+"px"});'
+           'document.addEventListener("click",function(e){var c=e.target.closest&&e.target.closest(".mchip");if(!c)return;e.preventDefault();'
+           'document.getElementById("pawed-moments").scrollIntoView({behavior:"smooth",block:"start"});f.contentWindow.postMessage({pawedReelGo:+c.dataset.i},"*")})})();</script></section>')
+    return blk, ms
