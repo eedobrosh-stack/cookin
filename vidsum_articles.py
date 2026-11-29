@@ -3351,6 +3351,21 @@ def handle_get(handler, path, qs):
     if path in ("/vidsum/articles", "/vidsum/articles/"):
         handler._html(index_html(), "no-store")
         return True
+    if path.startswith("/reel/audio/") and path.endswith(".mp3"):        # the bundled narrated opening of a reel
+        vv = path[len("/reel/audio/"):-4]
+        fp = os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets", "reel_intro", vv + ".mp3")
+        if re.fullmatch(r"[\w-]{11}", vv) and os.path.exists(fp):
+            with open(fp, "rb") as f:
+                body = f.read()
+            handler.send_response(200)
+            handler.send_header("Content-Type", "audio/mpeg")
+            handler.send_header("Content-Length", str(len(body)))
+            handler.send_header("Cache-Control", "public, max-age=3600")
+            handler.end_headers()
+            handler.wfile.write(body)
+        else:
+            handler._json({"error": "not found"}, 404)
+        return True
     if path.startswith("/reel/"):                         # the best moments of one episode, played back to back from YouTube
         rs = urllib.parse.unquote(path[len("/reel/"):]).strip("/")
         pg = None
