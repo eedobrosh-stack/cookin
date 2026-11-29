@@ -3351,6 +3351,21 @@ def handle_get(handler, path, qs):
     if path in ("/vidsum/articles", "/vidsum/articles/"):
         handler._html(index_html(), "no-store")
         return True
+    if path.startswith("/reel/"):                         # the best moments of one episode, played back to back from YouTube
+        rs = urllib.parse.unquote(path[len("/reel/"):]).strip("/")
+        pg = None
+        if rs and "/" not in rs and ".." not in rs:
+            try:
+                import vidsum_gems
+                with open(os.path.join(ART_DIR, rs + ".json"), encoding="utf-8") as f:
+                    pg = vidsum_gems.reel_html(json.load(f), request_lang(handler, qs))
+            except Exception as ex:
+                log(f"reel page failed: {_scrub(str(ex))[:160]}")
+        if pg:
+            handler._html(pg, "no-store")
+        else:
+            handler._json({"error": "reel not found"}, 404)
+        return True
     if path.startswith("/moment/"):                       # one golden moment as its own shareable page
         mm = re.fullmatch(r"/moment/([^/]+)/(\d{1,2})(\.png|/)?", path)
         pg, png = None, bool(mm and mm.group(3) == ".png")

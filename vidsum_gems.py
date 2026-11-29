@@ -452,3 +452,88 @@ def card_png(a, n, lang="he"):
     out = io.BytesIO()
     im.save(out, "PNG", optimize=True)
     return out.getvalue()
+
+
+def reel_picks(a, n=4):
+    """Indices of the gems for a reel: strongest first by rank, then the longer core; only gems with a sentence when there are enough."""
+    gems = a.get("gems") or []
+    order = sorted(range(len(gems)), key=lambda i: (-gems[i].get("rk", 0), -(gems[i]["ce"] - gems[i]["cs"])))
+    with_sum = [i for i in order if gems[i].get("sum")]
+    return (with_sum if len(with_sum) >= n else order)[:n]
+
+
+def reel_html(a, lang="he", n=4):
+    """Public reel page: the best moments of one episode played back to back from the original YouTube video (embedded, nothing hosted)."""
+    import html as H
+    import urllib.parse
+    yt = a.get("kind") != "rss" and re.fullmatch(r"[\w-]{11}", a.get("vid") or "")
+    picks = reel_picks(a, n)
+    if not yt or not picks:
+        return None
+    e = H.escape
+    nd = va.vidsum_render.nodash
+    he = lang == "he"
+    gems = a.get("gems") or []
+    clips = []
+    for i in picks:
+        g = gems[i]
+        clips.append({"s": g["cs"], "e": g["ce"] + 2,
+                      "t": nd(g["t"] if he and g.get("t") else (g.get("te") or g.get("t"))),
+                      "x": nd((g.get("sum") if he else (g.get("sum_en") or g.get("sum"))) or g.get("ex") or ""),
+                      "u": f"/moment/{urllib.parse.quote(a['slug'])}/{i}"})
+    art = "/vidsum/article/" + urllib.parse.quote(a["slug"])
+    show, ep = nd(a.get("channel") or ""), nd(a.get("title") or "")
+    L = {"play": "השמעת הרגעים" if he else "Play the highlights", "next": "הבא" if he else "Next", "of": "מתוך" if he else "of",
+         "full": "לפרק המלא ביוטיוב" if he else "Watch the full episode on YouTube", "sum": "הסיכום המלא" if he else "Read the full summary",
+         "share": "העתקת קישור" if he else "Copy link", "done": "זה היה הטעימה. הפרק המלא:" if he else "That was the taste. The full episode:",
+         "note": "הרגעים נבחרו אוטומטית ולא נבדקו. הווידאו מושמע מיוטיוב ושייך ליוצרי הפודקאסט." if he else "Moments were picked automatically and not checked. The video plays from YouTube and belongs to the podcast creators."}
+    css = ("<style>:root{--ink:#1c1b19;--muted:#6b665d;--bg:#faf8f3;--card:#fff;--line:#e4dfd3;--ac:#6d3fc9}"
+           "@media(prefers-color-scheme:dark){:root{--ink:#ece9e1;--muted:#a39d92;--bg:#171614;--card:#1f1e1b;--line:#35332e;--ac:#a98bf0}}"
+           "*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.55 system-ui,-apple-system,sans-serif}"
+           ".w{max-width:720px;margin:0 auto;padding:20px 16px 48px}.k{font-size:13px;color:var(--muted);margin:0 0 12px}.k a{color:var(--ac);font-weight:700;text-decoration:none}"
+           "h1{font-size:24px;line-height:1.3;margin:0 0 4px}.src{color:var(--muted);font-size:15px;margin:0 0 14px}"
+           ".stage{position:relative;padding-top:56.25%;background:#000;border-radius:12px;overflow:hidden}.stage>div,.stage iframe{position:absolute;inset:0;width:100%;height:100%}"
+           "#cover{display:flex;align-items:center;justify-content:center;background:#000 center/cover no-repeat;cursor:pointer;border:0;padding:0}"
+           "#cover span{background:var(--ac);color:#fff;font-weight:700;font-size:20px;padding:14px 28px;border-radius:999px;box-shadow:0 4px 18px rgba(0,0,0,.4)}"
+           ".bar{display:flex;gap:6px;margin:12px 0}.bar i{flex:1;height:5px;border-radius:3px;background:var(--line);transition:background .2s}.bar i.on{background:var(--ac)}.bar i.dn{background:#8d7bd6}"
+           ".cap{min-height:96px;margin:6px 0 4px}.cap b{display:block;font-size:20px;line-height:1.35}.cap p{margin:6px 0 0;font-size:17px}"
+           ".ctl{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:8px 0 22px;font-size:14px;color:var(--muted)}"
+           "button.b{font:inherit;font-size:15px;background:var(--ac);color:#fff;border:0;border-radius:999px;padding:9px 20px;cursor:pointer}button.g{background:none;color:var(--ac);border:1px solid var(--ac)}"
+           "ol{list-style:none;margin:0 0 22px;padding:0}ol li{padding:11px 14px;margin:0 0 8px;background:var(--card);border:1px solid var(--line);border-radius:10px;cursor:pointer}"
+           "ol li.on{border-color:var(--ac)}ol li small{display:block;color:var(--muted);font-size:14px;margin-top:2px}"
+           "#end{display:none;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px 18px;margin:0 0 20px}#end a.b{display:inline-block;text-decoration:none;margin:8px 8px 0 0}"
+           ".ft{font-size:13px;color:var(--muted)}</style>")
+    import json as _j
+    data = _j.dumps({"vid": a["vid"], "clips": clips, "of": L["of"], "next": L["next"]}, ensure_ascii=False).replace("</", "<\\/")
+    items = "".join(f'<li data-i="{k}"><b>{e(c["t"])}</b><small>{e(_fmt(c["s"]))}</small></li>' for k, c in enumerate(clips))
+    page = (f'<!doctype html><html lang="{"he" if he else "en"}" dir="{"rtl" if he else "ltr"}"><head><meta charset="utf-8">'
+            '<meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex">'
+            f'<title>{e(ep)} | Pawed</title><meta property="og:title" content="{e(ep)}"><meta property="og:description" content="{e(clips[0]["x"][:180])}">'
+            f'<meta property="og:image" content="https://pawed.io/moment/{urllib.parse.quote(a["slug"])}/{picks[0]}.png"><meta name="twitter:card" content="summary_large_image">'
+            f'{css}</head><body><div class="w"><p class="k"><a href="/">Pawed</a> &middot; {e(show)}</p><h1>{e(ep)}</h1><p class="src">{e(show)}</p>'
+            f'<div class="stage"><div id="pl"></div><button id="cover" type="button" style="background-image:url(https://i.ytimg.com/vi/{e(a["vid"])}/hqdefault.jpg)"><span>&#9654; {e(L["play"])}</span></button></div>'
+            f'<div class="bar" id="bar">{"".join("<i></i>" for _ in clips)}</div>'
+            '<div class="cap" id="cap" dir="auto"></div>'
+            f'<div class="ctl"><span id="pos"></span><button class="b g" id="nx" type="button">{e(L["next"])} &rsaquo;</button><button class="b g" id="cp" type="button">{e(L["share"])}</button></div>'
+            f'<ol id="ls">{items}</ol>'
+            f'<div id="end"><b>{e(L["done"])}</b><br><a class="b" href="https://www.youtube.com/watch?v={e(a["vid"])}" target="_blank" rel="noopener">{e(L["full"])}</a>'
+            f'<a class="b g" href="{e(art)}">{e(L["sum"])}</a></div><p class="ft">{e(L["note"])}</p></div>'
+            f'<script>var R={data};'
+            '(function(){var P,k=0,ready=0,want=0,$=function(i){return document.getElementById(i)};'
+            'function show(i){k=i;var c=R.clips[i];$("cap").innerHTML="<b></b><p></p>";$("cap").firstChild.textContent=c.t;$("cap").lastChild.textContent=c.x;'
+            'var b=$("bar").children;for(var j=0;j<b.length;j++)b[j].className=j<i?"dn":(j==i?"on":"");'
+            'var l=$("ls").children;for(j=0;j<l.length;j++)l[j].className=j==i?"on":"";$("pos").textContent=(i+1)+" "+R.of+" "+R.clips.length}'
+            'function go(i){if(i>=R.clips.length){$("end").style.display="block";var b=$("bar").children;for(var j=0;j<b.length;j++)b[j].className="dn";return}'
+            'show(i);var c=R.clips[i];if(ready)P.loadVideoById({videoId:R.vid,startSeconds:c.s,endSeconds:c.e});else want=1}'
+            'function boot(){var s=document.createElement("script");s.src="https://www.youtube.com/iframe_api";document.head.appendChild(s)}'
+            'window.onYouTubeIframeAPIReady=function(){var c=R.clips[k];P=new YT.Player("pl",{host:"https://www.youtube-nocookie.com",videoId:R.vid,'
+            'playerVars:{start:c.s,end:c.e,autoplay:1,rel:0,playsinline:1,modestbranding:1},events:{onReady:function(){ready=1},'
+            'onStateChange:function(e){if(e.data===0)go(k+1)}}})};'
+            '$("cover").onclick=function(){$("cover").style.display="none";show(0);boot()};'
+            '$("nx").onclick=function(){go(k+1)};'
+            '$("ls").onclick=function(e){var t=e.target;while(t&&t.tagName!=="LI")t=t.parentNode;if(!t)return;$("end").style.display="none";'
+            'if(!ready&&!document.querySelector("#pl iframe")&&$("cover").style.display!=="none"){$("cover").style.display="none";k=+t.dataset.i;show(k);boot();return}go(+t.dataset.i)};'
+            '$("cp").onclick=function(){var u=location.href.split("#")[0];if(navigator.share){navigator.share({url:u}).catch(function(){});return}'
+            'try{navigator.clipboard.writeText(u).then(function(){$("cp").textContent="\\u2713"})}catch(e){prompt("",u)}};'
+            'show(0)})();</script></body></html>')
+    return page
