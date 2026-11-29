@@ -621,9 +621,10 @@ def _captions_fallback(vid):
     """Best-effort transcript via yt-dlp (often blocked from datacenter IPs)."""
     import subprocess, sys, tempfile, glob
     with tempfile.TemporaryDirectory() as tmp:
+        px = (os.environ.get("YT_PROXY") or "").strip()
         subprocess.run([sys.executable, "-m", "yt_dlp", "--skip-download", "--write-auto-subs", "--write-subs",
-                        "--sub-langs", "he,en.*,iw", "--sub-format", "vtt", "--no-warnings",
-                        "-o", os.path.join(tmp, "s"), f"https://www.youtube.com/watch?v={vid}"],
+                        "--sub-langs", "he,en.*,iw", "--sub-format", "vtt", "--no-warnings"] + (["--proxy", px] if px else []) +
+                       ["-o", os.path.join(tmp, "s"), f"https://www.youtube.com/watch?v={vid}"],
                        capture_output=True, timeout=120)
         files = glob.glob(os.path.join(tmp, "*.vtt"))
         if not files:

@@ -32,8 +32,38 @@ def api_enabled():
     return bool(_key("YOUTUBE_API_KEY"))
 
 
+def proxy_url():
+    """YT_PROXY (a residential proxy, http://user:pass@host:port): lets the server's own yt-dlp reach YouTube. Empty when not configured."""
+    import os
+    return (os.environ.get("YT_PROXY") or "").strip()
+
+
 def captions_enabled():
-    return api_enabled() and bool(_key("SUPADATA_API_KEY"))
+    return api_enabled() and (bool(_key("SUPADATA_API_KEY")) or bool(proxy_url()))
+
+
+def _segments_via_proxy(vid):
+    """Captions through yt-dlp over the proxy -> [(seconds, text)] of about 8 words each. Raises NoCaptions when the video has no caption track."""
+    import tempfile
+    import vidsum_units as vu
+    with tempfile.TemporaryDirectory() as td:
+        d = vu.fetch_json3(vid, td, proxy_url())
+    if not d:
+        raise NoCaptions("no captions available")
+    words = [(t, w) for t, w in vu.words_from_json3(d) if w != ">>"]
+    segs, cur, t0 = [], [], None
+    for t, w in words:
+        if t0 is None:
+            t0 = t
+        cur.append(w)
+        if len(cur) >= 8:
+            segs.append((t0, " ".join(cur)))
+            cur, t0 = [], None
+    if cur:
+        segs.append((t0, " ".join(cur)))
+    if not segs:
+        raise NoCaptions("no captions available")
+    return segs
 
 
 def _get(url, headers=None, timeout=30):
@@ -158,16 +188,23 @@ def captions(vid):
     if meta.get("duration") and meta["duration"] < 150:
         raise RuntimeError(f"too short ({meta['duration']}s), skipped")
     segs = None
-    for lang in [meta.get("lang"), "he", "en", None]:             # the video's own language first, then the usual two, then whatever exists
-        if lang is None and segs is not None:
-            break
+    if _key("SUPADATA_API_KEY"):
         try:
-            segs = _supadata(vid, lang)
-            break
-        except NoCaptions:
-            continue
+            for lang in [meta.get("lang"), "he", "en", None]:         # the video's own language first, then the usual two, then whatever exists
+                if lang is None and segs is not None:
+                    break
+                try:
+                    segs = _supadata(vid, lang)
+                    break
+                except NoCaptions:
+                    continue
+        except RateLimited as e:
+            if not proxy_url() or e.after < 1800:                   # a short burst limit: retry later; only an exhausted plan falls through to the proxy
+                raise
+    if not segs and proxy_url():
+        segs = _segments_via_proxy(vid)
     if not segs:
         raise NoCaptions("no captions available")
     return {"transcript": _blocks(segs), "duration": meta["duration"], "published_at": meta["published_at"],
             "published": (meta["published_at"] or "")[:10] or None, "title": meta["title"], "channel": meta["channel"],
-            "description": meta["description"], "source": "captions:supadata"}
+            "description": meta["description"], "source": "captions:supadata" if _key("SUPADATA_API_KEY") and not proxy_url() else "captions:server"}
