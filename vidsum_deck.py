@@ -146,10 +146,6 @@ $("track").addEventListener("scroll",function(){clearTimeout(scT);scT=setTimeout
 addEventListener("resize",function(){if(started)place();H()});
 setInterval(function(){if(!P||!ready||!started||!caps)return;var t;try{t=P.getCurrentTime()}catch(e){return}var ls=caps[act]||[],tx="";
  for(var k=0;k<ls.length;k++){if(t>=ls[k].s-0.1&&t<ls[k].e+0.25){tx=ls[k].t;break}}$("ccs").textContent=ccOn?tx:""},200);
-$("cct").onclick=function(){ccOn=!ccOn;try{localStorage.setItem("pawed_cc",ccOn?"1":"0")}catch(e){}$("cct").style.opacity=ccOn?1:.5;if(!ccOn)$("ccs").textContent=""};$("cct").style.opacity=ccOn?1:.5;
-function share(u,btn){if(navigator.share){navigator.share({url:u}).catch(function(){});return}
- try{navigator.clipboard.writeText(u).then(function(){var o=btn.textContent;btn.textContent="✓";setTimeout(function(){btn.textContent=o},1500)})}catch(e){prompt("",u)}}
-$("sh1").onclick=function(){share(R.base+"?r="+(act+1),$("sh1"))};$("shA").onclick=function(){share(R.base,$("shA"))};
 addEventListener("message",function(m){var d=m.data;if(d&&typeof d.pawedReelGo==="number")select(d.pawedReelGo,1)});
 
 function getCaps(n){fetch(R.caps).then(function(r){return r.json()}).then(function(j){if(j&&j.caps)caps=j.caps;else if(j&&j.pending&&n<40)setTimeout(function(){getCaps(n+1)},4000)}).catch(function(){})}getCaps(0);
@@ -186,8 +182,7 @@ def deck_html(a, lang="he", r0=0, base=""):
             f'<div class="track" id="track">{slides}</div>'
             f'<div class="pw" id="pw"><div id="pl"></div></div><div class="cc" id="ccw" dir="{"rtl" if rtl else "ltr"}"><span id="ccs"></span></div></div>'
             f'<div class="bar" id="bar">{"".join("<i></i>" for _ in clips)}</div><div class="cap" id="cap" dir="auto"><b></b></div>'
-            f'<div class="ctl"><span id="pos"></span><button class="b" id="sh1" type="button">{e(L["one"])}</button><button class="b g" id="shA" type="button">{e(L["all"])}</button>'
-            '<button class="b g" id="cct" type="button" title="CC">CC</button></div>'
+            f'<div class="ctl"><span id="pos"></span></div>'
             f'<div id="end"><b>{e(L["done"])}</b><br><a class="b" href="https://www.youtube.com/watch?v={e(a["vid"])}" target="_blank" rel="noopener">{e(L["full"])}</a></div></div>'
             f'<script>var R={data};{_JS}</script></body></html>')
 
@@ -262,11 +257,11 @@ VIEWER_CSS = """<style>
 </style>"""
 
 VIEWER_JS = r"""(function(){
-var D=window.PAWED_R,L=D.lang,HE=L==="he",$=function(i){return document.getElementById(i)};
-var S={copied:HE?"הקישור הועתק":"Link copied",close:HE?"סגירה":"Close",like:HE?"לייק":"Like",share:HE?"שיתוף":"Share"};
+var D=null,L="he",HE=1,S={},$=function(i){return document.getElementById(i)};
+function strs(){HE=L==="he";S={copied:HE?"הקישור הועתק":"Link copied",close:HE?"סגירה":"Close",like:HE?"לייק":"Like",share:HE?"שיתוף":"Share"}}
 var Q=[],idx=0,seen=[D.slug],fetching=0,noMore=0,want=0,P=null,ready=0,el=null,open=0,pushed=0,lock=0,tmr=0,CAP={},liked={};
 try{liked=JSON.parse(localStorage.getItem("pawed_likes")||"{}")}catch(e){}
-function build(){el=document.createElement("div");el.className="pvw";el.id="pvw";el.setAttribute("role","dialog");el.setAttribute("aria-modal","true");
+function build(){strs();el=document.createElement("div");el.className="pvw";el.id="pvw";el.setAttribute("role","dialog");el.setAttribute("aria-modal","true");
  el.innerHTML='<button class="pvx" id="pvx" type="button" aria-label="'+S.close+'">✕</button><div class="pvs" id="pvs"><div class="pvb"><div id="pvpl"></div><div class="pvcc"><span id="pvcc"></span></div><div class="pvtap" id="pvtap"><i></i></div><div class="pvp"><i id="pvbar"></i></div></div><div class="pvi" dir="auto"><b id="pvt"></b><span id="pvm"></span></div></div>'
  +'<div class="pvr"><button id="pvl" type="button" aria-label="'+S.like+'"><svg viewBox="0 0 24 24"><path d="M7 11v9H4a1 1 0 01-1-1v-7a1 1 0 011-1h3zM7 11l4-8a2.2 2.2 0 012.2 2.6L12.6 9H19a2 2 0 012 2.3l-1.3 7A2 2 0 0117.7 20H7"/></svg></button>'
  +'<button id="pvsh" type="button" aria-label="'+S.share+'"><svg viewBox="0 0 24 24"><path d="M14 4l7 7-7 7v-4c-6 0-10 1-12 5 1-7 5-11 12-12V4z"/></svg></button></div><div class="pvt" id="pvtoast">'+S.copied+'</div>';
@@ -297,7 +292,7 @@ function shareIt(){var it=Q[idx];if(!it)return;var u="https://pawed.io/reel/"+en
  try{navigator.clipboard.writeText(u).then(done,function(){fb(u,done)})}catch(e){fb(u,done)}}
 function fb(u,done){var t=document.createElement("textarea");t.value=u;t.style.position="fixed";t.style.opacity="0";document.body.appendChild(t);t.select();try{document.execCommand("copy")}catch(e){}t.remove();done()}
 function onKey(e){if(!open)return;if(e.key==="Escape"){e.preventDefault();close()}else if(e.key==="ArrowDown"||e.key==="PageDown"||e.key==="j"){e.preventDefault();go(1)}else if(e.key==="ArrowUp"||e.key==="PageUp"||e.key==="k"){e.preventDefault();go(-1)}else if(e.key===" "){e.preventDefault();$("pvtap").click()}}
-function openV(ci){if(open)return;if(!el)build();ci=(ci>=0&&ci<D.clips.length)?ci:0;Q=[item(ci)];if(D.clips.length>1)Q.push(item((ci+1)%D.clips.length));idx=0;seen=[D.slug];noMore=0;want=0;open=1;
+function openV(d,ci){if(open||!d)return;D=d;L=D.lang||"he";strs();if(!el)build();$("pvtoast").textContent=S.copied;$("pvx").setAttribute("aria-label",S.close);ci=(ci>=0&&ci<D.clips.length)?ci:0;Q=[item(ci)];if(D.clips.length>1)Q.push(item((ci+1)%D.clips.length));idx=0;seen=[D.slug];noMore=0;want=0;open=1;
  el.className="pvw on";document.documentElement.style.overflow="hidden";addEventListener("keydown",onKey);try{history.pushState({pvw:1},"");pushed=1}catch(e){pushed=0}
  loadYT(function(){show(0)});more()}
 function close(fromPop){if(!open)return;open=0;if(P&&ready){try{P.stopVideo()}catch(e){}}el.className="pvw";document.documentElement.style.overflow="";removeEventListener("keydown",onKey);
@@ -305,6 +300,11 @@ function close(fromPop){if(!open)return;open=0;if(P&&ready){try{P.stopVideo()}ca
 addEventListener("popstate",function(){if(open)close(true)});
 setInterval(function(){if(!open||!P||!ready)return;var it=Q[idx];if(!it)return;var t;try{t=P.getCurrentTime()}catch(e){return}
  var d=it.e-it.s;$("pvbar").style.width=Math.max(0,Math.min(100,(t-it.s)/d*100))+"%";var c=CAP[it.slug],ls=c&&c[it.ci]||[],tx="";for(var k=0;k<ls.length;k++){if(t>=ls[k].s-0.1&&t<ls[k].e+0.25){tx=ls[k].t;break}}$("pvcc").textContent=tx},200);
-window.pawedOpenReel=openV;
-if(/[?&]r=\d/.test(location.search)){var m=location.search.match(/[?&]r=(\d+)/);setTimeout(function(){openV(Math.max(0,(+m[1]||1)-1))},400)}
+window.pawedViewerOpen=openV;window.pawedOpenReel=function(ci){openV(window.PAWED_R,ci)};
 })();"""
+
+
+def viewer_script():
+    """The standalone fullscreen-viewer script (served at /vidsum/reelviewer.js): injects its CSS, then defines window.pawedViewerOpen(data, clipIndex)."""
+    css = re.sub(r"</?style>", "", VIEWER_CSS)
+    return "(function(){var st=document.createElement('style');st.textContent=" + json.dumps(css) + ";document.head.appendChild(st)})();\n" + VIEWER_JS

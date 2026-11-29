@@ -3701,6 +3701,16 @@ def handle_get(handler, path, qs):
     if path == "/api/vidsum/lang":
         handler._json({"ok": True, "lang": request_lang(handler, qs)})
         return True
+    if path == "/vidsum/reelviewer.js":
+        import vidsum_deck
+        body = vidsum_deck.viewer_script().encode("utf-8")
+        handler.send_response(200)
+        handler.send_header("Content-Type", "application/javascript; charset=utf-8")
+        handler.send_header("Cache-Control", "public, max-age=300")
+        handler.send_header("Content-Length", str(len(body)))
+        handler.end_headers()
+        handler.wfile.write(body)
+        return True
     if path == "/vidsum/i18n.js":
         body = pawed_i18n.js().encode("utf-8")
         handler.send_response(200)
