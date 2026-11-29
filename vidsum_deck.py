@@ -259,7 +259,7 @@ VIEWER_CSS = """<style>
 VIEWER_JS = r"""(function(){
 var D=null,L="he",HE=1,S={},$=function(i){return document.getElementById(i)};
 function strs(){HE=L==="he";S={copied:HE?"הקישור הועתק":"Link copied",close:HE?"סגירה":"Close",like:HE?"לייק":"Like",share:HE?"שיתוף":"Share"}}
-var Q=[],idx=0,seen=[D.slug],fetching=0,noMore=0,want=0,P=null,ready=0,el=null,open=0,pushed=0,lock=0,tmr=0,CAP={},liked={};
+var Q=[],idx=0,seen=[],fetching=0,noMore=0,want=0,P=null,ready=0,el=null,open=0,pushed=0,lock=0,tmr=0,CAP={},liked={};
 try{liked=JSON.parse(localStorage.getItem("pawed_likes")||"{}")}catch(e){}
 function build(){strs();el=document.createElement("div");el.className="pvw";el.id="pvw";el.setAttribute("role","dialog");el.setAttribute("aria-modal","true");
  el.innerHTML='<button class="pvx" id="pvx" type="button" aria-label="'+S.close+'">✕</button><div class="pvs" id="pvs"><div class="pvb"><div id="pvpl"></div><div class="pvcc"><span id="pvcc"></span></div><div class="pvtap" id="pvtap"><i></i></div><div class="pvp"><i id="pvbar"></i></div></div><div class="pvi" dir="auto"><b id="pvt"></b><span id="pvm"></span></div></div>'
