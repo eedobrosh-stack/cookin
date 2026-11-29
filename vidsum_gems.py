@@ -454,7 +454,7 @@ def card_png(a, n, lang="he"):
     return out.getvalue()
 
 
-REEL_PICKS = {"lMOwnQlTESg": [4, 2, 1, 7]}                   # hand-chosen reels (by video id), in play order; others use the model rank
+REEL_PICKS = {"lMOwnQlTESg": [4, 2, 1, 7], "sMFYaxScRDw": [0, 4, 5, 7]}                   # hand-chosen reels (by video id), in play order; others use the model rank
 
 
 def reel_picks(a, n=4):
