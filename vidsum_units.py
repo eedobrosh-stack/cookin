@@ -7,6 +7,7 @@ vidsum_gems.reels().   CLI:  python3 vidsum_units.py VIDEO_ID [VIDEO_ID ...]   (
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -85,10 +86,25 @@ def build_units(words):
     return units
 
 
-def fetch_json3(vid, outdir):
-    subprocess.run(["yt-dlp", "-q", "--skip-download", "--write-subs", "--write-auto-subs", "--sub-langs", "iw,he,en",
-                    "--sub-format", "json3", "--extractor-args", "youtube:player_client=android", "-o", os.path.join(outdir, "%(id)s"),
-                    "https://www.youtube.com/watch?v=" + vid], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+LAST_ERR = ""
+
+
+def fetch_json3(vid, outdir, proxy=None):
+    """Download the caption track (json3) of a video with yt-dlp; None when there is none or YouTube refused. `proxy` (http://user:pass@host:port) is for the
+    server, whose data-centre address YouTube blocks; the Mac needs none. The reason for a failure is left in LAST_ERR."""
+    global LAST_ERR
+    LAST_ERR = ""
+    exe = ["yt-dlp"] if shutil.which("yt-dlp") else [sys.executable, "-m", "yt_dlp"]
+    cmd = exe + ["-q", "--no-warnings", "--skip-download", "--write-subs", "--write-auto-subs", "--sub-langs", "iw,he,en", "--sub-format", "json3",
+                 "--extractor-args", "youtube:player_client=android", "-o", os.path.join(outdir, "%(id)s")]
+    if proxy:
+        cmd += ["--proxy", proxy]
+    try:
+        p = subprocess.run(cmd + ["https://www.youtube.com/watch?v=" + vid], check=False, capture_output=True, text=True, timeout=120)
+        LAST_ERR = (p.stderr or "").strip()[-300:].replace(proxy or "\0", "<proxy>")
+    except subprocess.TimeoutExpired:
+        LAST_ERR = "yt-dlp timed out"
+        return None
     for fn in sorted(os.listdir(outdir)):
         if fn.startswith(vid + ".") and fn.endswith(".json3"):
             with open(os.path.join(outdir, fn), encoding="utf-8") as f:

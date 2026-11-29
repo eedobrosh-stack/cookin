@@ -415,9 +415,72 @@ def _loop():
         time.sleep(300)
 
 
+YT_PROXY = os.environ.get("YT_PROXY", "").strip()          # http://user:pass@host:port, a residential proxy: lets the server fetch YouTube captions itself
+_UNITS_TRY = {}
+
+
+def _units_path(vid):
+    return os.path.join(va.TR_DIR, vid + ".units.json")
+
+
+def fetch_units(vid):
+    """-> (units or None, message). Downloads the captions through the proxy and builds the word-timed units."""
+    import tempfile
+    import vidsum_units as vu
+    if not YT_PROXY:
+        return None, "YT_PROXY is not set"
+    with tempfile.TemporaryDirectory() as td:
+        d = vu.fetch_json3(vid, td, YT_PROXY)
+    if not d:
+        return None, "no captions (" + (vu.LAST_ERR or "none found") + ")"
+    us = vu.build_units(vu.words_from_json3(d))
+    return (us, f"{len(us)} units") if len(us) >= 20 else (None, f"too few units ({len(us)})")
+
+
+def units_once(limit=3):
+    """One pass: recent YouTube episodes with no reels get their captions fetched here (through the proxy) and their reels cut. -> number handled."""
+    since = time.strftime("%Y-%m-%d", time.localtime(time.time() - 21 * 86400))
+    todo = [a for a in va._article_index() if a.get("kind") != "rss" and re.fullmatch(r"[\w-]{11}", a.get("vid") or "") and not a.get("reels")
+            and (a.get("created") or "") >= since]
+    todo.sort(key=lambda a: a.get("created") or "", reverse=True)
+    n = 0
+    for a in todo:
+        vid, slug = a["vid"], a["slug"]
+        tries, last = _UNITS_TRY.get(vid, (0, 0))
+        if tries >= 4 or time.time() - last < 2700 or slug in _BUSY:
+            continue
+        if n >= limit:
+            break
+        n += 1
+        _UNITS_TRY[vid] = (tries + 1, time.time())
+        if not os.path.exists(_units_path(vid)):
+            us, msg = fetch_units(vid)
+            if not us:
+                va.log(f"reels server units {vid}: {msg}")
+                continue
+            with open(_units_path(vid), "w", encoding="utf-8") as f:
+                json.dump([{"i": int(u["i"]), "s": float(u["s"]), "e": float(u["e"]), "t": str(u["t"])[:600], "turn": bool(u.get("turn"))} for u in us], f, ensure_ascii=False)
+            va.log(f"reels server units {vid}: {msg}")
+        res = reels(slug)
+        _LAST[slug] = {"ok": bool(res[0]), "msg": str(res[1])[:300]}
+    return n
+
+
+def _units_loop():
+    time.sleep(240)
+    while True:
+        try:
+            units_once()
+        except Exception as ex:
+            va.log(f"reels server units loop error: {va._scrub(str(ex))[:160]}")
+        time.sleep(1200)
+
+
 def start():
     if GEMS_AUTO:
         threading.Thread(target=_loop, daemon=True).start()
+    if YT_PROXY:
+        threading.Thread(target=_units_loop, daemon=True).start()
 
 
 def moment_html(a, n, lang="he"):

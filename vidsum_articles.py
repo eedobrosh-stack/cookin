@@ -3664,6 +3664,20 @@ def handle_get(handler, path, qs):
             else:
                 handler._json(transcripts_report((qs.get("lang") or [""])[0] or None, int((qs.get("limit") or ["0"])[0] or 0)))
         return True
+    if path == "/api/vidsum/admin/yt-proxy-test":        # admin: can the server fetch a video's captions through YT_PROXY? (never prints the proxy)
+        user = current_user(handler)
+        if not (user and user.get("admin")):
+            handler._json({"error": "forbidden"}, 403)
+        else:
+            import vidsum_gems
+            vid = (qs.get("vid") or ["SBy6Hrv1Z7M"])[0]
+            if not re.fullmatch(r"[\w-]{11}", vid):
+                handler._json({"error": "bad vid"}, 400)
+            else:
+                t0 = time.time()
+                us, msg = vidsum_gems.fetch_units(vid)
+                handler._json({"ok": bool(us), "proxy_set": bool(vidsum_gems.YT_PROXY), "message": msg, "seconds": round(time.time() - t0, 1)})
+        return True
     if path == "/api/vidsum/admin/reels-todo":           # admin: recent YouTube episodes that have no reels yet (the Mac job fetches their captions)
         user = current_user(handler)
         if not (user and user.get("admin")):
