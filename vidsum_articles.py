@@ -3647,6 +3647,21 @@ def handle_get(handler, path, qs):
             else:
                 handler._json(transcripts_report((qs.get("lang") or [""])[0] or None, int((qs.get("limit") or ["0"])[0] or 0)))
         return True
+    if path == "/api/vidsum/admin/reels-todo":           # admin: recent YouTube episodes that have no reels yet (the Mac job fetches their captions)
+        user = current_user(handler)
+        if not (user and user.get("admin")):
+            handler._json({"error": "forbidden"}, 403)
+        else:
+            since = time.strftime("%Y-%m-%d", time.localtime(time.time() - 21 * 86400))
+            rows = []
+            for a in _article_index():
+                if a.get("kind") == "rss" or not re.fullmatch(r"[\w-]{11}", a.get("vid") or "") or a.get("reels") or (a.get("created") or "") < since:
+                    continue
+                rows.append({"slug": a["slug"], "vid": a["vid"], "created": a.get("created"),
+                             "has_units": os.path.exists(os.path.join(TR_DIR, a["vid"] + ".units.json"))})
+            rows.sort(key=lambda r: r["created"] or "", reverse=True)
+            handler._json({"ok": True, "todo": rows[:20]})
+        return True
     if path == "/api/vidsum/admin/gems":
         user = current_user(handler)
         if not (user and user.get("admin")):
