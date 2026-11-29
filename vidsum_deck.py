@@ -129,7 +129,7 @@ function center(){var s=sl[act],t=$("track"),a=s.getBoundingClientRect(),b=t.get
 function place(){var s=sl[act],d=$("deck").getBoundingClientRect(),r=s.getBoundingClientRect(),w=$("pw");w.style.left=(r.left-d.left)+"px";w.style.top=(r.top-d.top)+"px";w.style.width=r.width+"px";w.style.height=r.height+"px";$("ccw").style.left=w.style.left;$("ccw").style.top=(r.top-d.top+r.height-60)+"px";$("ccw").style.width=r.width+"px"}
 function boot(){if(window.YT&&YT.Player){mk();return}var s=document.createElement("script");s.src="https://www.youtube.com/iframe_api";document.head.appendChild(s);window.onYouTubeIframeAPIReady=mk}
 function mk(){var c=R.clips[act];P=new YT.Player("pl",{host:"https://www.youtube-nocookie.com",videoId:R.vid,playerVars:{start:Math.floor(c.s),end:Math.ceil(c.e),autoplay:1,rel:0,playsinline:1,modestbranding:1,controls:0,disablekb:1,iv_load_policy:3},
- events:{onReady:function(){ready=1;if(started)load()},onStateChange:function(e){if(e.data===0)next()}}})}
+ events:{onReady:function(){ready=1;try{P.unloadModule("captions");P.unloadModule("cc")}catch(e){}if(started)load()},onStateChange:function(e){if(e.data===0)next()}}})}
 function load(){var c=R.clips[act];P.loadVideoById({videoId:R.vid,startSeconds:c.s,endSeconds:c.e})}
 function show(){place();$("pw").className="pw on"}
 function select(i,play){if(i<0||i>=R.clips.length)return;act=i;lastSel=Date.now();mark();post({pawedReelR:i+1});
@@ -285,7 +285,7 @@ function play(){var it=Q[idx];if(!it)return;
  if(P&&ready){P.loadVideoById({videoId:it.vid,startSeconds:it.s,endSeconds:it.e});return}
  if(P)return;
  P=new YT.Player("pvpl",{host:"https://www.youtube-nocookie.com",videoId:it.vid,playerVars:{start:Math.floor(it.s),end:Math.ceil(it.e),autoplay:1,rel:0,playsinline:1,modestbranding:1,controls:0,disablekb:1,iv_load_policy:3},
-  events:{onReady:function(){ready=1;var c=Q[idx];if(c)P.loadVideoById({videoId:c.vid,startSeconds:c.s,endSeconds:c.e})},onStateChange:function(e){$("pvtap").className="pvtap"+(e.data===2||e.data===-1||e.data===5?" paused":"");if(e.data===0)go(1)},onAutoplayBlocked:function(){$("pvtap").className="pvtap paused"}}})}
+  events:{onReady:function(){ready=1;try{P.unloadModule("captions");P.unloadModule("cc")}catch(e){}var c=Q[idx];if(c)P.loadVideoById({videoId:c.vid,startSeconds:c.s,endSeconds:c.e})},onStateChange:function(e){$("pvtap").className="pvtap"+(e.data===2||e.data===-1||e.data===5?" paused":"");if(e.data===0)go(1)},onAutoplayBlocked:function(){$("pvtap").className="pvtap paused"}}})}
 function caps(it){if(CAP[it.slug]!==undefined)return;CAP[it.slug]=null;var n=0;(function g(){fetch("/api/vidsum/reelcaps?slug="+encodeURIComponent(it.slug)+"&lang="+encodeURIComponent(L)).then(function(r){return r.json()}).then(function(j){if(j&&j.caps)CAP[it.slug]=j.caps;else if(j&&j.pending&&n++<40)setTimeout(g,4000);else delete CAP[it.slug]}).catch(function(){delete CAP[it.slug]})})()}
 function show(dir){var it=Q[idx];$("pvt").textContent=it.t;$("pvm").textContent=(it.channel||"")+(it.channel&&it.ep?" · ":"")+(it.ep||"");$("pvcc").textContent="";
  $("pvl").className=liked[lk(it)]?"on":"";var s=$("pvs");s.className="pvs";if(dir){void s.offsetWidth;s.className="pvs "+(dir>0?"up":"dn")}
