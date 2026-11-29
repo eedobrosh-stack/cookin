@@ -754,12 +754,17 @@ def article_player_html(a, lang="he", r=0):
     q = urllib.parse.quote(a["slug"])
     u = f"/reel/{q}?embed=1&lang={urllib.parse.quote(lang)}&r={max(0, int(r))}&b=" + urllib.parse.quote("https://pawed.io/reel/" + q, safe="")
     head = "רגעים מהפרק" if he else "Moments from this episode"
-    blk = (f'<section id="pawed-moments" style="margin:0 0 26px"><h4 style="margin:0 0 8px;font-size:14px;color:#6d3fc9">{H.escape(head)}</h4>'
+    import vidsum_deck
+    ch = nd(a.get("channel") or "")
+    rdata = json.dumps({"slug": a["slug"], "vid": a["vid"], "lang": lang, "channel": ch, "title": nd((a.get("title") if he else ((a.get("en") or {}).get("title") or a.get("title"))) or ""),
+                        "clips": [{"s": a["reels"][i].get("ps", a["reels"][i]["cs"]), "e": a["reels"][i].get("pe", a["reels"][i]["ce"] + 2), "t": ms[k]["t"]} for k, i in enumerate(picks)]},
+                       ensure_ascii=False).replace("</", "<\\/")
+    blk = vidsum_deck.VIEWER_CSS + (f'<script>window.PAWED_R={rdata};</script>' + f'<script>{vidsum_deck.VIEWER_JS}</script>') + (f'<section id="pawed-moments" style="margin:0 0 26px"><h4 style="margin:0 0 8px;font-size:14px;color:#6d3fc9">{H.escape(head)}</h4>'
            f'<iframe id="pawed-mo-f" src="{H.escape(u)}" title="{H.escape(head)}" allow="autoplay; encrypted-media; fullscreen" '
            'style="width:100%;height:420px;border:0;display:block"></iframe>'
            '<script>(function(){var f=document.getElementById("pawed-mo-f");addEventListener("message",function(m){if(m.source!==f.contentWindow||!m.data)return;'
            'if(m.data.pawedReelH)f.style.height=m.data.pawedReelH+"px";'
-           'if(m.data.pawedReelR){try{history.replaceState(null,"",location.pathname+"?r="+m.data.pawedReelR)}catch(e){}}});'
+           'if(typeof m.data.pawedReelOpen==="number"&&window.pawedOpenReel)window.pawedOpenReel(m.data.pawedReelOpen)});'
            'document.addEventListener("click",function(e){var c=e.target.closest&&e.target.closest(".mchip");if(!c)return;e.preventDefault();'
-           'document.getElementById("pawed-moments").scrollIntoView({behavior:"smooth",block:"start"});f.contentWindow.postMessage({pawedReelGo:+c.dataset.i},"*")})})();</script></section>')
+           'if(window.pawedOpenReel)window.pawedOpenReel(+c.dataset.i)})})();</script></section>')
     return blk, ms

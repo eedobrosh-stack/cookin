@@ -3954,6 +3954,30 @@ def handle_get(handler, path, qs):
                 r["snip"], r["hl"] = sn["t"], sn["hl"]
         handler._json({"ok": True, "lang": ul, "entry": info, "articles": rows, "total": total, "offset": off})
         return True
+    if path == "/api/vidsum/reelfeed":                    # fullscreen viewer: the next reels (2 per episode; same language + category, English can show up anywhere)
+        import vidsum_deck
+        user = current_user(handler)
+        frm = (qs.get("from") or [""])[0]
+        seen = set(x for x in ((qs.get("seen") or [""])[0]).split(",") if x)
+        ul = request_lang(handler, qs)
+        items = news_items()
+        cur = next((i for i in items if i["slug"] == frm), None)
+        out = []
+        if cur:
+            vis = _visible_source_ids(user)
+            il = show_il(handler, qs, user)
+            def _ok(i):
+                if vis is not None and not ((i["source_id"] in vis) or (not i["source_id"] and not i.get("submitted_by"))):
+                    return False
+                if not il and i.get("lang") == "he":
+                    return False
+                return not (ul != "he" and not i.get("title_en"))
+            try:
+                out = vidsum_deck.reel_feed(cur, seen | {frm}, {i["slug"]: i for i in items if _ok(i)}, ul)
+            except Exception as ex:
+                log(f"reelfeed failed: {_scrub(str(ex))[:160]}")
+        handler._json({"ok": True, "items": out})
+        return True
     if path == "/api/vidsum/reelcaps":
         import vidsum_deck
         sl = (qs.get("slug") or [""])[0]
