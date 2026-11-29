@@ -336,6 +336,12 @@ def reels(slug):
             cur_a["reels"] = keep
             cur_a["reels_at"] = time.strftime("%Y-%m-%d %H:%M:%S")
             va._write_article(cur_a)
+        try:                                                  # warm the captions for the two main UI languages (a no-op when the episode already speaks it)
+            import vidsum_deck
+            for lg in ("en", "he"):
+                vidsum_deck.reel_caps(cur_a, lg)
+        except Exception as ex:
+            va.log(f"reel caption warm-up failed for {slug}: {va._scrub(str(ex))[:120]}")
         return True, f"{len(keep)} reels from {len(allr)} candidates in {len(wins)} window(s)" + (f"; {len(errs)} failed" if errs else "")
     except Exception as ex:
         va.log(f"vidsum reels failed for {slug}: {va._scrub(str(ex))[:200]}")
