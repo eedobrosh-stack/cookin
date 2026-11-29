@@ -454,9 +454,15 @@ def card_png(a, n, lang="he"):
     return out.getvalue()
 
 
+REEL_PICKS = {"lMOwnQlTESg": [4, 2, 1, 7]}                   # hand-chosen reels (by video id), in play order; others use the model rank
+
+
 def reel_picks(a, n=4):
     """Indices of the gems for a reel: strongest first by rank, then the longer core; only gems with a sentence when there are enough."""
     gems = a.get("gems") or []
+    fixed = [i for i in REEL_PICKS.get(a.get("vid") or "", []) if 0 <= i < len(gems)]
+    if fixed:
+        return fixed[:n]
     order = sorted(range(len(gems)), key=lambda i: (-gems[i].get("rk", 0), -(gems[i]["ce"] - gems[i]["cs"])))
     with_sum = [i for i in order if gems[i].get("sum")]
     return (with_sum if len(with_sum) >= n else order)[:n]
