@@ -372,6 +372,8 @@
   
     /* platform launch icon: bottom-start corner of every thumbnail, end of each headline bullet / list row; its own link, the rest opens the article */
     .im { position:relative; }
+    .im.rl { isolation:isolate; overflow:hidden; cursor:pointer; }
+    .im.rl iframe { position:absolute; inset:0; width:100%; height:100%; border:0; pointer-events:none; z-index:-1; }
     .pf { display:inline-flex; cursor:pointer; --s:28px; transition:transform .12s; }
     .pf svg { width:var(--s); height:var(--s); display:block; }
     .pf:hover { transform:scale(1.12); }
@@ -414,6 +416,7 @@ async function bestThumb(v, img){
   return THUMB_CACHE[v]='/vidsum/cover/'+v+'.svg'+(EN?'?lang=en':'');
 }
 function hydrateThumbs(){
+  setTimeout(()=>reelify(),0);
   document.querySelectorAll('[data-vid]').forEach(async el=>{
     if(el.dataset.done) return; el.dataset.done='1';
     const u = await bestThumb(el.dataset.vid, el.dataset.img);
@@ -506,7 +509,7 @@ const ANAME = {"he": ["Hebrew", "עברית"], "en": ["English", "אנגלית"]
 const flagOf = a => a.afc ? [...a.afc].map(ch=>String.fromCodePoint(0x1F1E6+ch.charCodeAt(0)-65)).join('') : AFLAG[a.lang];   // English from the UK/Canada/Australia gets its own flag
 const afl = a => AFLAG[a.lang] ? '<span class="aflag" title="'+(EN?'Audio language: ':'שפת האודיו: ')+ANAME[a.lang][EN?0:1]+'">'+flagOf(a)+'</span>' : '';
 const afi = a => AFLAG[a.lang] ? '<span class="afi" title="'+(EN?'Audio language: ':'שפת האודיו: ')+ANAME[a.lang][EN?0:1]+'">'+flagOf(a)+'</span>' : '';
-const im = (a, cls) => '<div class="im '+(cls||'')+'" data-vid="'+a.vid+'" data-img="'+esc(a.image||'')+'" style="background-image:'+tone(a)+'">'+(pfi(a)||afl(a)?'<div class="pfbar">'+pfi(a)+afl(a)+'</div>':'')+'</div>';
+const im = (a, cls) => '<div class="im '+(cls||'')+'" data-slug="'+esc(a.slug)+'" data-vid="'+a.vid+'" data-img="'+esc(a.image||'')+'" style="background-image:'+tone(a)+'">'+(pfi(a)||afl(a)?'<div class="pfbar">'+pfi(a)+afl(a)+'</div>':'')+'</div>';
 const when2 = a => esc(rel(a));
 // an article can sit in up to 3 sections (a.topics, primary first); the home page groups by the primary one
 const inT = (a,t) => (a.topics||[a.topic]).includes(t);
@@ -651,30 +654,47 @@ setInterval(()=>{
 let MOMV = null, MOM_HAVE = new Set(), MOM = null, MOM_SOUND = (()=>{ try{ return localStorage.getItem('pawed_mo_sound')!=='0'; }catch(e){ return true; } })(), MOM_GESTURE = false, MOM_LIVE = null, MOM_IO = null;
 addEventListener('pointerdown',()=>{ MOM_GESTURE = true; },{once:true,passive:true}); addEventListener('keydown',()=>{ MOM_GESTURE = true; },{once:true});
 const MOM_TOUCH = matchMedia('(hover:none)').matches;
-function momStop(){ if(!MOM_LIVE) return; clearTimeout(MOM_LIVE.loop); const v=MOM_LIVE.el.querySelector('.mo-v'), f=v&&v.querySelector('iframe'); if(f) f.remove(); MOM_LIVE.el.classList.remove('live'); MOM_LIVE=null; }
+function momStop(){ if(!MOM_LIVE) return; clearTimeout(MOM_LIVE.loop); if(MOM_LIVE.f) MOM_LIVE.f.remove(); MOM_LIVE.el.classList.remove('live'); MOM_LIVE=null; }
 // the preview iframe reports its playback position (YouTube "listening" handshake), so a click can continue from the second the visitor was watching
 addEventListener('message',e=>{ if(!MOM_LIVE || e.origin!=='https://www.youtube-nocookie.com' || !MOM_LIVE.f || e.source!==MOM_LIVE.f.contentWindow) return;
   let d; try{ d = typeof e.data==='string' ? JSON.parse(e.data) : e.data; }catch(x){ return; } const i = d && d.info; if(!i) return;
   if(typeof i.currentTime==='number') MOM_LIVE.t = i.currentTime; if(i.playerState===0 && MOM_LIVE.at!=null) MOM_LIVE.next(); });
-function momPos(el){ if(!MOM_LIVE || MOM_LIVE.el!==el) return null; const m=MOM_LIVE.m, c=m.clips[MOM_LIVE.ci];
-  const t = (MOM_LIVE.t!=null && MOM_LIVE.t>=c.s-0.5) ? MOM_LIVE.t : c.s + (Date.now()-MOM_LIVE.at)/1000; return {ci:MOM_LIVE.ci, t:Math.max(c.s, Math.min(t, c.e-1))}; }
-function momPlay(el){
+function momPos(el){ if(!MOM_LIVE || MOM_LIVE.el!==el) return null; const m=MOM_LIVE.m, k=MOM_LIVE.idxs[MOM_LIVE.k], c=m.clips[k];
+  const t = (MOM_LIVE.t!=null && MOM_LIVE.t>=c.s-0.5) ? MOM_LIVE.t : c.s + (Date.now()-MOM_LIVE.at)/1000; return {ci:k, t:Math.max(c.s, Math.min(t, c.e-1))}; }
+// host = the element that gets the .live class and the iframe (the moment's video box, or a card image); idxs = which of the episode's reels it cycles through
+function pvPlay(el, host, m, idxs, cap){
   if(MOM_LIVE && MOM_LIVE.el===el) return; momStop();
-  const m = (MOMV||MOM).find(x=>x.slug===el.dataset.slug); if(!m || !(m.clips&&m.clips.length)) return;
-  const mute = (MOM_TOUCH || !MOM_SOUND || !MOM_GESTURE) ? 1 : 0, v = el.querySelector('.mo-v'), w = el.querySelector('.mo-w');
-  const L = MOM_LIVE = {el, m, ci:0, loop:0, t:null, at:0, f:null};
-  const mount = ()=>{ if(MOM_LIVE!==L) return; clearTimeout(L.loop); if(L.f) L.f.remove(); const c=m.clips[L.ci]; L.t=null; L.at=Date.now();
-    w.textContent = EN ? (c.te||c.t) : c.t;
+  const mute = (MOM_TOUCH || !MOM_SOUND || !MOM_GESTURE) ? 1 : 0;
+  const L = MOM_LIVE = {el, host, m, idxs, k:0, loop:0, t:null, at:0, f:null};
+  const mount = ()=>{ if(MOM_LIVE!==L) return; clearTimeout(L.loop); if(L.f) L.f.remove(); const c=m.clips[idxs[L.k]]; L.t=null; L.at=Date.now();
+    if(cap) cap.textContent = EN ? (c.te||c.t) : c.t;
     const f=document.createElement('iframe'); f.allow='autoplay; encrypted-media'; f.setAttribute('aria-hidden','true'); f.tabIndex=-1; L.f=f;
     f.src='https://www.youtube-nocookie.com/embed/'+m.vid+'?start='+Math.floor(c.s)+'&end='+Math.ceil(c.e)+'&autoplay=1&mute='+mute+'&controls=0&playsinline=1&modestbranding=1&rel=0&disablekb=1&iv_load_policy=3&enablejsapi=1&origin='+encodeURIComponent(location.origin);
     f.addEventListener('load',()=>{ try{ f.contentWindow.postMessage(JSON.stringify({event:'listening',id:1,channel:'widget'}),'*'); }catch(x){} });
-    v.appendChild(f); L.loop = setTimeout(L.next,(c.e-c.s+3)*1000); };
-  L.next = ()=>{ if(MOM_LIVE!==L) return; L.ci=(L.ci+1)%m.clips.length; mount(); };      // next reel of the same episode, round and round
+    host.appendChild(f); L.loop = setTimeout(L.next,(c.e-c.s+3)*1000); };
+  L.next = ()=>{ if(MOM_LIVE!==L) return; L.k=(L.k+1)%idxs.length; mount(); };      // next reel of the same episode, round and round
   mount(); el.classList.add('live');
+}
+function momPlay(el){ const m = (MOMV||MOM).find(x=>x.slug===el.dataset.slug); if(!m || !(m.clips&&m.clips.length)) return;
+  pvPlay(el, el.querySelector('.mo-v'), m, m.clips.map((_,i)=>i), el.querySelector('.mo-w')); }
+// card images of articles that have reels play them too: always reels 2..4, so they differ from the Moments row (which starts with reel 1)
+function imIdxs(m){ const n=m.clips.length; return n>1 ? m.clips.map((_,i)=>i).slice(1) : [0]; }
+function imPlay(el){ const m = MOM && MOM.find(x=>x.slug===el.dataset.slug); if(m) pvPlay(el, el, m, imIdxs(m), null); }
+let PV_IO = null; const PV_VIS = new Map();
+function pvObserve(el, fn){ if(!PV_IO) PV_IO = new IntersectionObserver(es=>{ es.forEach(e=>{ if(e.target.isConnected) PV_VIS.set(e.target,[e.isIntersecting?e.intersectionRatio:0, e.target._pvfn]); });
+    let best=null,r=0; PV_VIS.forEach((v,k)=>{ if(!k.isConnected){ PV_VIS.delete(k); return; } if(v[0]>r){ r=v[0]; best=k; } }); if(best&&r>=.7) best._pvfn(best); else momStop(); },{threshold:[0,.4,.7,.9,1]});
+  el._pvfn = fn; PV_IO.observe(el); }
+function reelify(root){
+  if(!MOM) return; (root||document).querySelectorAll('.im[data-slug]:not(.rl)').forEach(el=>{
+    const m = MOM.find(x=>x.slug===el.dataset.slug); if(!m || !(m.clips&&m.clips.length)) return; el.classList.add('rl'); let tm=0;
+    el.addEventListener('click',e=>{ const t=e.target.closest('a,button'); if(t && el.contains(t)) return; e.preventDefault(); e.stopPropagation(); const k = imIdxs(m)[0]; momOpen(m, el, k); }, true);
+    if(!MOM_TOUCH){ el.addEventListener('pointerenter',()=>{ tm=setTimeout(()=>imPlay(el),350); }); el.addEventListener('pointerleave',()=>{ clearTimeout(tm); if(MOM_LIVE&&MOM_LIVE.el===el) momStop(); }); }
+    else pvObserve(el, imPlay);
+  });
 }
 function momData(m){ const a = DATA.items.find(x=>x.slug===m.slug)||{};
   return {slug:m.slug, vid:m.vid, lang:LANG, channel:a.channel||'', title:(EN?(a.title_en||a.title):a.title)||'', clips:(m.clips||[]).map(c=>({s:c.s,e:c.e,t:EN?(c.te||c.t):c.t}))}; }
-function momOpen(m,el){ const p = momPos(el); momStop(); const go=()=>window.pawedViewerOpen(momData(m), p?p.ci:0, p?p.t:null);
+function momOpen(m,el,ci0){ const p = momPos(el); momStop(); const go=()=>window.pawedViewerOpen(momData(m), p?p.ci:(ci0||0), p?p.t:null);
   if(window.pawedViewerOpen) return go(); const sc=document.createElement('script'); sc.src='/vidsum/reelviewer.js?v=3'; sc.onload=go; document.head.appendChild(sc); }
 function momCard(m){
   const ttl = EN ? (m.te||m.t) : m.t, a = DATA.items.find(x=>x.slug===m.slug)||{};
@@ -696,14 +716,9 @@ function momFill(){
       v.addEventListener('pointerenter',()=>{ tm=setTimeout(()=>momPlay(c),350); }); v.addEventListener('pointerleave',()=>{ clearTimeout(tm); if(MOM_LIVE&&MOM_LIVE.el===c) momStop(); });
       v.addEventListener('focus',()=>momPlay(c)); v.addEventListener('blur',()=>{ if(MOM_LIVE&&MOM_LIVE.el===c) momStop(); });
     } });
-  if(MOM_TOUCH){
-    if(MOM_IO) MOM_IO.disconnect(); const vis = new Map();
-    MOM_IO = new IntersectionObserver(es=>{ es.forEach(e=>vis.set(e.target,e.isIntersecting?e.intersectionRatio:0));
-      let best=null,r=0; vis.forEach((v,k)=>{ if(v>r){ r=v; best=k; } }); if(best&&r>=.7) momPlay(best); else momStop(); },{threshold:[0,.4,.7,.9,1]});
-    cards.forEach(c=>MOM_IO.observe(c));
-  }
+  if(MOM_TOUCH) cards.forEach(c=>pvObserve(c, momPlay));
 }
-function momLoad(){ if(MOM) return momFill(); fetch('/api/vidsum/moments').then(r=>r.json()).then(j=>{ MOM=j.moments||[]; momFill(); }).catch(()=>{ const h=document.getElementById('moments'); if(h) h.remove(); }); }
+function momLoad(){ if(MOM) return momFill(); fetch('/api/vidsum/moments').then(r=>r.json()).then(j=>{ MOM=j.moments||[]; momFill(); reelify(); }).catch(()=>{ const h=document.getElementById('moments'); if(h) h.remove(); }); }
 
 function render(){
   momStop();
