@@ -663,7 +663,7 @@ def reel_html(a, lang="he", n=4):
            ".ft{font-size:13px;color:var(--muted)}</style>")
     import json as _j
     data = _j.dumps({"vid": a["vid"], "intro": intro, "clips": clips, "of": L["of"], "next": L["next"]}, ensure_ascii=False).replace("</", "<\\/")
-    items = "".join(f'<li data-i="{k}"><b>{e(c["t"])}</b><small>{e(_fmt(c["s"]))}</small></li>' for k, c in enumerate(clips))
+    items = "".join(f'<li data-i="{k}"><b>{e(c["t"])}</b><small>{e(_fmt(int(c["s"])))}</small></li>' for k, c in enumerate(clips))
     page = (f'<!doctype html><html lang="{"he" if he else "en"}" dir="{"rtl" if he else "ltr"}"><head><meta charset="utf-8">'
             '<meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex">'
             f'<title>{e(ep)} | Pawed</title><meta property="og:title" content="{e(ep)}"><meta property="og:description" content="{e((clips[0]["x"] or clips[0]["t"])[:180])}">'
