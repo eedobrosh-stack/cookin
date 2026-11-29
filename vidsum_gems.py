@@ -454,7 +454,7 @@ def card_png(a, n, lang="he"):
     return out.getvalue()
 
 
-REEL_PICKS = {"lMOwnQlTESg": [4, 2, 1, 7], "sMFYaxScRDw": [2, 5, 7, 1], "pFbSv6-816Y": [0, 4, 5, 7]}                   # hand-chosen reels (by video id), in play order; others use the model rank
+REEL_PICKS = {"lMOwnQlTESg": [4, 2, 1, 7], "sMFYaxScRDw": [2, 5, 7, 1], "RbsFuJXfKpA": [0, 3, 2, 6], "pFbSv6-816Y": [0, 4, 5, 7]}                   # hand-chosen reels (by video id), in play order; others use the model rank
 
 
 def reel_picks(a, n=4):
@@ -485,7 +485,7 @@ def reel_html(a, lang="he", n=4):
         g = gems[i]
         clips.append({"s": g["cs"], "e": g["ce"] + 2,
                       "t": nd(g["t"] if he and g.get("t") else (g.get("te") or g.get("t"))),
-                      "x": nd((g.get("sum") if he else (g.get("sum_en") or g.get("sum"))) or g.get("ex") or ""),
+                      "x": nd((g.get("sum") if he else (g.get("sum_en") or g.get("sum"))) or ""),
                       "u": f"/moment/{urllib.parse.quote(a['slug'])}/{i}"})
     art = "/vidsum/article/" + urllib.parse.quote(a["slug"])
     show, ep = nd(a.get("channel") or ""), nd(a.get("title") or "")
@@ -522,7 +522,7 @@ def reel_html(a, lang="he", n=4):
     items = "".join(f'<li data-i="{k}"><b>{e(c["t"])}</b><small>{e(_fmt(c["s"]))}</small></li>' for k, c in enumerate(clips))
     page = (f'<!doctype html><html lang="{"he" if he else "en"}" dir="{"rtl" if he else "ltr"}"><head><meta charset="utf-8">'
             '<meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex">'
-            f'<title>{e(ep)} | Pawed</title><meta property="og:title" content="{e(ep)}"><meta property="og:description" content="{e(clips[0]["x"][:180])}">'
+            f'<title>{e(ep)} | Pawed</title><meta property="og:title" content="{e(ep)}"><meta property="og:description" content="{e((clips[0]["x"] or clips[0]["t"])[:180])}">'
             f'<meta property="og:image" content="https://pawed.io/moment/{urllib.parse.quote(a["slug"])}/{picks[0]}.png"><meta name="twitter:card" content="summary_large_image">'
             f'{css}</head><body><div class="w"><p class="k"><a href="/">Pawed</a> &middot; {e(show)}</p><h1>{e(ep)}</h1><p class="src">{e(show)}</p>'
             f'<div class="stage"><div id="pl"></div><button id="cover" type="button" style="background-image:url(https://i.ytimg.com/vi/{e(a["vid"])}/hqdefault.jpg)"><span>&#9654; {e(L["play"])}</span></button></div>'
