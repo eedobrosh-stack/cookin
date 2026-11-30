@@ -1082,7 +1082,7 @@ def relay_discovered(req):
         # a new subscription takes the newest episode (from the last 30 days) right away instead of waiting for the next one
         latest_set = set()                                   # the newest N episodes (N = take_latest, default 3 for a new source)
         if ch.get("take_latest"):
-            cut = ""                                         # no age limit: the 3 latest, however old
+            cut = time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(time.time() - 7 * 86400))   # nothing older than 7 days, however few that leaves
             fresh = [i for i in req.get("items") or [] if re.fullmatch(r"[\w-]{11}", str(i.get("vid") or "")) and str(i.get("vid")) not in seen
                      and (i.get("duration") or 999) >= 150 and (i.get("published") or "").replace("T", " ").replace("Z", "")[:19] >= cut]
             fresh.sort(key=lambda i: i.get("published", ""), reverse=True)
@@ -1762,7 +1762,7 @@ def _news_items_build():
                                 **{l: [nd(e["title"]), nd(e.get("lead") or e.get("standfirst") or "")] for l, e in (a.get("tr") or {}).items()}}} if (a.get("tr") or a.get("trh")) else {}),
                     "pf": (pl := vidsum_render.platform_links(a, a.get("kind") == "rss")),
                     "pfa": {k: ap for k, ap in ((k, vidsum_render._pf_app(k, u)) for k, u in pl.items()) if ap},
-                    **({"rl": pawed_bm.short_id(a["slug"])} if a.get("reels") and a.get("kind") != "rss" and re.fullmatch(r"[\w-]{11}", a.get("vid") or "") else {})})
+                    **({"rl": pawed_bm.short_id(a["slug"])} if a.get("reels") and vidsum_render.reel_vid(a) else {})})
     return out
 
 
@@ -2368,7 +2368,8 @@ def watch_rss():
         items = feed["items"]
         n_latest = int(ch.pop("take_latest", 0) or 0)
         if n_latest and items:                               # new subscription: the latest N episodes (if recent), nothing older
-            fresh = sorted([i for i in items if i["published_at"]], key=lambda i: i["published_at"], reverse=True)   # no age limit: dormant shows still get their 3 latest
+            cut7 = time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(time.time() - 7 * 86400))   # episodes older than 7 days are never taken
+            fresh = sorted([i for i in items if i["published_at"] and i["published_at"].replace("T", " ").replace("Z", "")[:19] >= cut7], key=lambda i: i["published_at"], reverse=True)
             first = fresh[:n_latest]
             for i in items:
                 if not any(i is f for f in first):
@@ -3688,10 +3689,11 @@ def handle_get(handler, path, qs):
             since = time.strftime("%Y-%m-%d", time.localtime(time.time() - 21 * 86400))
             rows = []
             for a in _article_index():
-                if a.get("kind") == "rss" or not re.fullmatch(r"[\w-]{11}", a.get("vid") or "") or a.get("reels") or (a.get("created") or "") < since:
+                rv = vidsum_render.reel_vid(a)
+                if not rv or a.get("reels") or (a.get("created") or "") < since:
                     continue
-                rows.append({"slug": a["slug"], "vid": a["vid"], "created": a.get("created"),
-                             "has_units": os.path.exists(os.path.join(TR_DIR, a["vid"] + ".units.json"))})
+                rows.append({"slug": a["slug"], "vid": rv, "created": a.get("created"),
+                             "has_units": os.path.exists(os.path.join(TR_DIR, rv + ".units.json"))})
             rows.sort(key=lambda r: r["created"] or "", reverse=True)
             handler._json({"ok": True, "todo": rows[:20]})
         return True

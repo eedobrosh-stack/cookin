@@ -10,6 +10,8 @@ import json, os, re, threading, time
 
 import vidsum_articles as va
 
+rvid = lambda a: va.vidsum_render.reel_vid(a)
+
 GEMS_AUTO = os.environ.get("VIDSUM_GEMS_AUTO", "0") == "1"
 GEMS_DAILY_CAP = int(os.environ.get("VIDSUM_GEMS_DAILY_CAP", "40"))
 CHUNK_SEC = 20 * 60                      # long episodes are read in 20 minute windows (LunaRoute returned an empty reply on 30 minute ones) so the gems spread over the whole conversation
@@ -293,7 +295,7 @@ def reels(slug):
         _BUSY.add(slug)
     try:
         a = _full_article(slug)
-        units = _load_units(a.get("vid") or "")
+        units = _load_units(rvid(a))
         if not units:
             return False, "no word-timed units uploaded for this video"
         al = va.audio_lang(a, None) or "he"
@@ -372,11 +374,11 @@ def section_html(a, lang="he"):
     e = H.escape
     nd = va.vidsum_render.nodash
     he = lang == "he"
-    yt = a.get("kind") != "rss" and re.fullmatch(r"[\w-]{11}", a.get("vid") or "")
+    yt = rvid(a)
     rows = []
     for g in gems:
         title = g["t"] if he and g.get("t") else (g.get("te") or g.get("t"))
-        link = (f'<a class="go" href="https://www.youtube.com/watch?v={e(a["vid"])}&amp;t={g["cs"]}s" target="_blank" rel="noopener">&#9654; {e(_fmt(g["cs"]))}</a>'
+        link = (f'<a class="go" href="https://www.youtube.com/watch?v={e(rvid(a))}&amp;t={g["cs"]}s" target="_blank" rel="noopener">&#9654; {e(_fmt(g["cs"]))}</a>'
                 if yt else f'<span>at {e(_fmt(g["cs"]))} in the episode</span>')
         rows.append(f'<div class="g"><div class="gt">{e(nd(title))}</div><div class="gm"><span>{e(_fmt(g["cs"]))} to {e(_fmt(g["ce"]))}</span>'
                     f'<span>{e(g["k"].replace("_", " "))}</span>{link}</div><div class="gx" dir="auto">{e(nd(g["ex"]))}</div>'
@@ -440,12 +442,12 @@ def fetch_units(vid):
 def units_once(limit=3):
     """One pass: recent YouTube episodes with no reels get their captions fetched here (through the proxy) and their reels cut. -> number handled."""
     since = time.strftime("%Y-%m-%d", time.localtime(time.time() - 21 * 86400))
-    todo = [a for a in va._article_index() if a.get("kind") != "rss" and re.fullmatch(r"[\w-]{11}", a.get("vid") or "") and not a.get("reels")
+    todo = [a for a in va._article_index() if rvid(a) and not a.get("reels")
             and (a.get("created") or "") >= since]
     todo.sort(key=lambda a: a.get("created") or "", reverse=True)
     n = 0
     for a in todo:
-        vid, slug = a["vid"], a["slug"]
+        vid, slug = rvid(a), a["slug"]
         tries, last = _UNITS_TRY.get(vid, (0, 0))
         if tries >= 4 or time.time() - last < 2700 or slug in _BUSY:
             continue
@@ -493,7 +495,7 @@ def moment_html(a, n, lang="he"):
     g = gems[n]
     e = H.escape
     nd = va.vidsum_render.nodash
-    yt = a.get("kind") != "rss" and re.fullmatch(r"[\w-]{11}", a.get("vid") or "")
+    yt = rvid(a)
     he = lang == "he"
     title = nd(g["t"] if he and g.get("t") else (g.get("te") or g.get("t")))
     show = a.get("channel") or ""
@@ -501,9 +503,9 @@ def moment_html(a, n, lang="he"):
     art = "/vidsum/article/" + urllib.parse.quote(a["slug"])
     cs, ce = g["cs"], g["ce"]
     if yt:
-        player = (f'<div class="pl"><iframe src="https://www.youtube-nocookie.com/embed/{e(a["vid"])}?start={cs}&amp;end={ce + 8}&amp;rel=0" '
+        player = (f'<div class="pl"><iframe src="https://www.youtube-nocookie.com/embed/{e(rvid(a))}?start={cs}&amp;end={ce + 8}&amp;rel=0" '
                   f'title="{e(title)}" allow="accelerometer; encrypted-media; picture-in-picture" allowfullscreen loading="lazy"></iframe></div>'
-                  f'<p class="lk"><a href="https://www.youtube.com/watch?v={e(a["vid"])}&amp;t={cs}s" target="_blank" rel="noopener">&#9654; {e(_fmt(cs))} on YouTube</a></p>')
+                  f'<p class="lk"><a href="https://www.youtube.com/watch?v={e(rvid(a))}&amp;t={cs}s" target="_blank" rel="noopener">&#9654; {e(_fmt(cs))} on YouTube</a></p>')
     else:
         player = f'<p class="lk">At {e(_fmt(cs))} in the episode.</p>'
     sub = a.get("subtitle") or ""
@@ -686,7 +688,7 @@ def reel_html(a, lang="he", n=4, embed=False):
     """Public reel page: the best moments of one episode played back to back from the original YouTube video (embedded, nothing hosted)."""
     import html as H
     import urllib.parse
-    yt = a.get("kind") != "rss" and re.fullmatch(r"[\w-]{11}", a.get("vid") or "")
+    yt = rvid(a)
     src, picks = reel_picks(a, n)
     if not yt or not picks:
         return None
@@ -704,10 +706,10 @@ def reel_html(a, lang="he", n=4, embed=False):
     show, ep = nd(a.get("channel") or ""), nd(a.get("title") or "")
     intro = None                                                  # an AI-narrated opening line (our own work), bundled per episode when it exists
     try:
-        base = os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets", "reel_intro", a["vid"])
+        base = os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets", "reel_intro", rvid(a))
         if he and os.path.exists(base + ".mp3") and os.path.exists(base + ".txt"):
             with open(base + ".txt", encoding="utf-8") as f:
-                intro = {"a": f"/reel/audio/{a['vid']}.mp3", "t": f.read().strip(), "l": "הקדמה בקריינות מחשב"}
+                intro = {"a": f"/reel/audio/{rvid(a)}.mp3", "t": f.read().strip(), "l": "הקדמה בקריינות מחשב"}
     except Exception:
         intro = None
     L = {"play": "השמעת הרגעים" if he else "Play the highlights", "next": "הבא" if he else "Next", "of": "מתוך" if he else "of",
@@ -734,19 +736,19 @@ def reel_html(a, lang="he", n=4, embed=False):
         css = css.replace("@media(prefers-color-scheme:dark){:root{--ink:#ece9e1;--muted:#a39d92;--bg:#171614;--card:#1f1e1b;--line:#35332e;--ac:#a98bf0}}", "")
         css = css.replace("</style>", "body{background:transparent}.w{padding:0 0 8px;max-width:none}.k,h1,.src,.ft{display:none}.cap{min-height:70px}</style>")
     import json as _j
-    data = _j.dumps({"vid": a["vid"], "intro": intro, "clips": clips, "of": L["of"], "next": L["next"]}, ensure_ascii=False).replace("</", "<\\/")
+    data = _j.dumps({"vid": rvid(a), "intro": intro, "clips": clips, "of": L["of"], "next": L["next"]}, ensure_ascii=False).replace("</", "<\\/")
     items = "".join(f'<li data-i="{k}"><b>{e(c["t"])}</b><small>{e(_fmt(int(c["s"])))}</small></li>' for k, c in enumerate(clips))
     page = (f'<!doctype html><html lang="{"he" if he else "en"}" dir="{"rtl" if he else "ltr"}"><head><meta charset="utf-8">'
             '<meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex">'
             f'<title>{e(ep)} | Pawed</title><meta property="og:title" content="{e(ep)}"><meta property="og:description" content="{e((clips[0]["x"] or clips[0]["t"])[:180])}">'
             f'<meta property="og:image" content="https://pawed.io/moment/{urllib.parse.quote(a["slug"])}/0.png"><meta name="twitter:card" content="summary_large_image">'
             f'{css}</head><body><div class="w"><p class="k"><a href="/">Pawed</a> &middot; {e(show)}</p><h1>{e(ep)}</h1><p class="src">{e(show)}</p>'
-            f'<div class="stage"><div id="pl"></div><button id="cover" type="button" style="background-image:url(https://i.ytimg.com/vi/{e(a["vid"])}/hqdefault.jpg)"><span>&#9654; {e(L["play"])}</span></button></div>'
+            f'<div class="stage"><div id="pl"></div><button id="cover" type="button" style="background-image:url(https://i.ytimg.com/vi/{e(rvid(a))}/hqdefault.jpg)"><span>&#9654; {e(L["play"])}</span></button></div>'
             f'<div class="bar" id="bar">{"".join("<i></i>" for _ in clips)}</div>'
             '<div class="cap" id="cap" dir="auto"></div>'
             f'<div class="ctl"><span id="pos"></span><button class="b g" id="nx" type="button">{e(L["next"])} &rsaquo;</button><button class="b g" id="cp" type="button">{e(L["share"])}</button></div>'
             f'<ol id="ls">{items}</ol>'
-            f'<div id="end"><b>{e(L["done"])}</b><br><a class="b" href="https://www.youtube.com/watch?v={e(a["vid"])}" target="_blank" rel="noopener">{e(L["full"])}</a>'
+            f'<div id="end"><b>{e(L["done"])}</b><br><a class="b" href="https://www.youtube.com/watch?v={e(rvid(a))}" target="_blank" rel="noopener">{e(L["full"])}</a>'
             f'<a class="b g" href="{e(art)}">{e(L["sum"])}</a></div><p class="ft">{e(L["note"])}</p></div>'
             f'<script>var R={data};'
             '(function(){var P,k=0,ready=0,want=0,au=null,inIntro=0,$=function(i){return document.getElementById(i)};'
@@ -788,13 +790,13 @@ def moments_feed(limit=150):
     nd = va.vidsum_render.nodash
     rows = []
     for a in va._article_index():
-        if a.get("kind") == "rss" or not re.fullmatch(r"[\w-]{11}", a.get("vid") or "") or not a.get("reels"):
+        if not rvid(a) or not a.get("reels"):
             continue
         src, picks = reel_picks(a, 4)
         if src != "reels" or not picks:
             continue
         g = a["reels"][picks[0]]
-        rows.append({"slug": a["slug"], "sid": va.pawed_bm.short_id(a["slug"]), "vid": a["vid"], "s": g.get("ps", g["cs"]), "e": g.get("pe", g["ce"] + 2), "n": len(picks),
+        rows.append({"slug": a["slug"], "sid": va.pawed_bm.short_id(a["slug"]), "vid": rvid(a), "s": g.get("ps", g["cs"]), "e": g.get("pe", g["ce"] + 2), "n": len(picks),
                      "t": nd(g.get("t") or ""), "te": nd(g.get("te") or g.get("t") or ""), "x": nd(g.get("sum") or ""), "xe": nd(g.get("sum_en") or g.get("sum") or ""),
                      "clips": [{"s": a["reels"][i].get("ps", a["reels"][i]["cs"]), "e": a["reels"][i].get("pe", a["reels"][i]["ce"] + 2),
                                 "t": nd(a["reels"][i].get("t") or ""), "te": nd(a["reels"][i].get("te") or a["reels"][i].get("t") or "")} for i in picks]})
@@ -808,7 +810,7 @@ def article_player_html(a, lang="he", r=0):
     """-> (html block, moments list) for an article page: the reels deck (an iframe of /reel/<slug>?embed=1) plus the clip list the render uses for per-section chips."""
     import html as H
     import urllib.parse
-    if a.get("kind") == "rss" or not re.fullmatch(r"[\w-]{11}", a.get("vid") or "") or not a.get("reels"):
+    if not rvid(a) or not a.get("reels"):
         return "", None
     src, picks = reel_picks(a, 4)
     if src != "reels" or not picks:
@@ -821,7 +823,7 @@ def article_player_html(a, lang="he", r=0):
     head = "רגעים מהפרק" if he else "Moments from this episode"
     import vidsum_deck
     ch = nd(a.get("channel") or "")
-    rdata = json.dumps({"slug": a["slug"], "sid": va.pawed_bm.short_id(a["slug"]), "vid": a["vid"], "lang": lang, "channel": ch, "title": nd((a.get("title") if he else ((a.get("en") or {}).get("title") or a.get("title"))) or ""),
+    rdata = json.dumps({"slug": a["slug"], "sid": va.pawed_bm.short_id(a["slug"]), "vid": rvid(a), "lang": lang, "channel": ch, "title": nd((a.get("title") if he else ((a.get("en") or {}).get("title") or a.get("title"))) or ""),
                         "clips": [{"s": a["reels"][i].get("ps", a["reels"][i]["cs"]), "e": a["reels"][i].get("pe", a["reels"][i]["ce"] + 2), "t": ms[k]["t"]} for k, i in enumerate(picks)]},
                        ensure_ascii=False).replace("</", "<\\/")
     auto = '<script>(function(){var m=location.search.match(/[?&]r=(\\d+)/)||location.pathname.match(/^\\/r\\/[0-9a-z]{8}\\/(\\d+)/);if(m&&window.pawedOpenReel)setTimeout(function(){window.pawedOpenReel(Math.max(0,(+m[1]||1)-1))},400)})();</script>'

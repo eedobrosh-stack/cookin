@@ -9,6 +9,8 @@ import time
 import urllib.parse
 
 import vidsum_articles as va
+
+rvid = lambda a: va.vidsum_render.reel_vid(a)
 import vidsum_gems as vg
 
 _CAP_RUN = set()
@@ -30,7 +32,7 @@ def _lines_for(a, units):
 def reel_caps(a, lang):
     """-> [[{s,e,t}] per clip] with t in `lang`: the caption text itself when the episode already speaks that language, else a cached translation
     (one background model call per episode and language, deduplicated and capped per hour). -> (clips or None, 'ok'|'pending'|'none')."""
-    units = vg._load_units(a.get("vid") or "")
+    units = vg._load_units(rvid(a))
     if not units:
         return None, "none"
     clips = _lines_for(a, units)
@@ -42,7 +44,7 @@ def reel_caps(a, lang):
     latin = sum(1 for ch in letters if ch.isascii()) / len(letters) if letters else 0
     if (lang == "he" and heb) or (lang == "en" and latin > 0.85):
         return clips, "ok"
-    path = os.path.join(va.TR_DIR, f"{a['vid']}.caps.{lang}.json")
+    path = os.path.join(va.TR_DIR, f"{rvid(a)}.caps.{lang}.json")
     sig = [c[0]["s"] if c else 0 for c in clips]
     try:
         with open(path, encoding="utf-8") as f:
@@ -51,7 +53,7 @@ def reel_caps(a, lang):
             return d["clips"], "ok"
     except Exception:
         pass
-    key = (a["vid"], lang)
+    key = (rvid(a), lang)
     if key in _CAP_RUN:
         return None, "pending"
     hr = time.strftime("%Y%m%d%H")
@@ -61,7 +63,7 @@ def reel_caps(a, lang):
         return None, "none"
     _CAP_HOUR["n"] += 1
     _CAP_RUN.add(key)
-    threading.Thread(target=_translate, args=(a["vid"], lang, clips, sig, path), daemon=True).start()
+    threading.Thread(target=_translate, args=(rvid(a), lang, clips, sig, path), daemon=True).start()
     return None, "pending"
 
 
@@ -170,7 +172,7 @@ mark();setTimeout(function(){center();H()},60);addEventListener("load",function(
 
 def deck_html(a, lang="he", r0=0, base=""):
     """The deck document (iframe content). None when the episode has no YouTube video or no reels."""
-    yt = a.get("kind") != "rss" and re.fullmatch(r"[\w-]{11}", a.get("vid") or "")
+    yt = rvid(a)
     src, picks = vg.reel_picks(a, 4)
     if not yt or src != "reels" or not picks:
         return None
@@ -185,10 +187,10 @@ def deck_html(a, lang="he", r0=0, base=""):
     L = {"of": "מתוך" if he else "of", "one": "שיתוף הרגע" if he else "Share this moment", "all": "שיתוף כל הרגעים" if he else "Share all moments",
          "done": "זה היה הטעימה. הפרק המלא:" if he else "That was the taste. The full episode:", "full": "לפרק המלא ביוטיוב" if he else "Watch the full episode on YouTube",
          "prev": "הקודם" if he else "Previous", "next": "הבא" if he else "Next"}
-    thumb = f"https://i.ytimg.com/vi/{a['vid']}/maxresdefault.jpg"
-    slides = "".join(f'<div class="sl" role="button" tabindex="0" aria-label="{e(c["t"])}" style="background-image:url({thumb}),url(https://i.ytimg.com/vi/{a["vid"]}/hqdefault.jpg)">'
+    thumb = f"https://i.ytimg.com/vi/{rvid(a)}/maxresdefault.jpg"
+    slides = "".join(f'<div class="sl" role="button" tabindex="0" aria-label="{e(c["t"])}" style="background-image:url({thumb}),url(https://i.ytimg.com/vi/{rvid(a)}/hqdefault.jpg)">'
                      f'<span class="nm">{k + 1}/{len(clips)}</span><span class="tt" dir="auto">{e(c["t"])}</span><span class="pb"></span></div>' for k, c in enumerate(clips))
-    data = json.dumps({"vid": a["vid"], "clips": clips, "r0": r0, "of": L["of"], "base": base,
+    data = json.dumps({"vid": rvid(a), "clips": clips, "r0": r0, "of": L["of"], "base": base,
                        "caps": "/api/vidsum/reelcaps?slug=" + urllib.parse.quote(a["slug"]) + "&lang=" + urllib.parse.quote(lang)}, ensure_ascii=False).replace("</", "<\\/")
     rtl = lang in ("he", "ar")
     return (f'<!doctype html><html lang="{e(lang)}" dir="{"rtl" if he else "ltr"}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
@@ -198,7 +200,7 @@ def deck_html(a, lang="he", r0=0, base=""):
             f'<div class="pw" id="pw"><div id="pl"></div></div><div class="cc" id="ccw" dir="{"rtl" if rtl else "ltr"}"><span id="ccs"></span></div></div>'
             f'<div class="bar" id="bar">{"".join("<i></i>" for _ in clips)}</div><div class="cap" id="cap" dir="auto"><b></b></div>'
             f'<div class="ctl"><span id="pos"></span></div>'
-            f'<div id="end"><b>{e(L["done"])}</b><br><a class="b" href="https://www.youtube.com/watch?v={e(a["vid"])}" target="_blank" rel="noopener">{e(L["full"])}</a></div></div>'
+            f'<div id="end"><b>{e(L["done"])}</b><br><a class="b" href="https://www.youtube.com/watch?v={e(rvid(a))}" target="_blank" rel="noopener">{e(L["full"])}</a></div></div>'
             f'<script>var R={data};{_JS}</script></body></html>')
 
 
@@ -209,7 +211,7 @@ import random
 def reel_feed(cur, seen, rows, ui_lang, n_eps=3):
     """Next reels for the fullscreen viewer: n_eps episodes, 2 reels each. Same language and category as the episode the viewer was opened from;
     an English episode (the joker language) can appear in any slot. `rows` = news rows the viewer may see, `cur` = the starting episode's row."""
-    arts = {a["slug"]: a for a in va._article_index() if a.get("reels") and a.get("kind") != "rss" and re.fullmatch(r"[\w-]{11}", a.get("vid") or "")}
+    arts = {a["slug"]: a for a in va._article_index() if a.get("reels") and rvid(a)}
     pool = [r for s, r in rows.items() if s in arts and s not in seen]
     cl = cur.get("lang")
     ct = set(cur.get("topics") or [cur.get("topic")])
@@ -239,7 +241,7 @@ def reel_feed(cur, seen, rows, ui_lang, n_eps=3):
         top = sorted(range(len(picks)), key=lambda k: -(a["reels"][picks[k]].get("rk") or 0))[:2]
         for k in sorted(top):
             g = a["reels"][picks[k]]
-            out.append({"slug": a["slug"], "sid": va.pawed_bm.short_id(a["slug"]), "vid": a["vid"], "ci": k, "s": g.get("ps", g["cs"]), "e": g.get("pe", g["ce"] + 2),
+            out.append({"slug": a["slug"], "sid": va.pawed_bm.short_id(a["slug"]), "vid": rvid(a), "ci": k, "s": g.get("ps", g["cs"]), "e": g.get("pe", g["ce"] + 2),
                         "t": nd(g["t"] if he and g.get("t") else (g.get("te") or g.get("t") or "")), "channel": nd(pick.get("channel") or ""),
                         "ep": nd((pick.get("title") if he else (pick.get("title_en") or pick.get("title"))) or "")})
     return out

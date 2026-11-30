@@ -215,6 +215,15 @@ def app_attr(u):
     return f' data-app="{_html.escape(u)}"' if u else ""
 
 
+def reel_vid(a):
+    """YouTube video id that reels are cut from and played with: the episode's own video, or, for a podcast episode, the YouTube version the link finder located. '' when none."""
+    if a.get("kind") != "rss":
+        v = a.get("vid") or ""
+        return v if re.fullmatch(r"[\w-]{11}", v) else ""
+    m = re.search(r"[?&]v=([\w-]{11})(?:[&#]|$)", (a.get("links") or {}).get("youtube") or "")
+    return m.group(1) if m else ""
+
+
 def platform_links(a, rss):
     """{platform: url} for the platforms this episode is on"""
     lk = a.get("links") or {}
