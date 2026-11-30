@@ -14,6 +14,7 @@ rvid = lambda a: va.vidsum_render.reel_vid(a)
 import vidsum_gems as vg
 
 _CAP_RUN = set()
+_CAP_FAIL = {}                                    # (key, lang) -> when a translation last failed: not retried for 30 min, the original-language captions show meanwhile
 _CAP_HOUR = {"h": "", "n": 0}
 CAP_HOURLY_CAP = int(os.environ.get("VIDSUM_CAPS_HOURLY_CAP", "80"))
 
@@ -55,16 +56,18 @@ def reel_caps(a, lang):
         pass
     key = (vg.ukey(a), lang)
     if key in _CAP_RUN:
-        return None, "pending"
+        return clips, "pending"                     # translation under way: show the original-language captions meanwhile
+    if time.time() - _CAP_FAIL.get(key, 0) < 1800:
+        return clips, "orig"
     hr = time.strftime("%Y%m%d%H")
     if _CAP_HOUR["h"] != hr:
         _CAP_HOUR.update(h=hr, n=0)
     if _CAP_HOUR["n"] >= CAP_HOURLY_CAP:
-        return None, "none"
+        return clips, "orig"
     _CAP_HOUR["n"] += 1
     _CAP_RUN.add(key)
     threading.Thread(target=_translate, args=(vg.ukey(a), lang, clips, sig, path), daemon=True).start()
-    return None, "pending"
+    return clips, "pending"
 
 
 def _translate(vid, lang, clips, sig, path):
@@ -75,9 +78,10 @@ def _translate(vid, lang, clips, sig, path):
              "infer the intended words from context. Keep each line short and natural for on-screen captions, keep the same order, return exactly one output line per input line "
              f"(never merge or split lines). If a line is already in {name}, copy it with obvious errors fixed. Never use the ASCII double-quote character inside a value. "
              'Return ONLY JSON: {"lines": ["...", ...]}\n\nLINES:\n' + "\n".join(f"{k + 1}. {t}" for k, t in enumerate(lines)))
-        tr = [str(x) for x in (va._luna(p, 8000)[0].get("lines") or [])]
+        tr = [str(x) for x in (va._luna(p, 16000)[0].get("lines") or [])]
         if len(tr) != len(lines):
             va.log(f"reel captions: got {len(tr)} lines for {len(lines)}")
+            _CAP_FAIL[(vid, lang)] = time.time()
             return
         k, out = 0, []
         for c in clips:
@@ -86,6 +90,7 @@ def _translate(vid, lang, clips, sig, path):
         with open(path, "w", encoding="utf-8") as f:
             json.dump({"sig": sig, "clips": out}, f, ensure_ascii=False)
     except Exception as e:
+        _CAP_FAIL[(vid, lang)] = time.time()
         va.log(f"reel captions failed: {str(e)[:120]}")
     finally:
         _CAP_RUN.discard((vid, lang))
@@ -167,7 +172,7 @@ setInterval(function(){if(!P||!ready||!started||!caps)return;var t;try{t=P.getCu
  for(var k=0;k<ls.length;k++){if(t>=ls[k].s-0.1&&t<ls[k].e+0.25){tx=ls[k].t;break}}$("ccs").textContent=ccOn?tx:""},200);
 addEventListener("message",function(m){var d=m.data;if(d&&typeof d.pawedReelGo==="number")select(d.pawedReelGo,1)});
 
-function getCaps(n){fetch(R.caps).then(function(r){return r.json()}).then(function(j){if(j&&j.caps)caps=j.caps;else if(j&&j.pending&&n<40)setTimeout(function(){getCaps(n+1)},4000)}).catch(function(){})}getCaps(0);
+function getCaps(n){fetch(R.caps).then(function(r){return r.json()}).then(function(j){if(j&&j.caps)caps=j.caps;if(j&&j.pending&&n<40)setTimeout(function(){getCaps(n+1)},4000)}).catch(function(){})}getCaps(0);
 mark();setTimeout(function(){center();H()},60);addEventListener("load",function(){center();H()});new MutationObserver(H).observe(document.body,{subtree:true,childList:true,attributes:true});
 })();"""
 
@@ -312,7 +317,7 @@ function play(){var it=Q[idx];if(!it)return;var st=it.at!=null?it.at:it.s;it.at=
  if(P)return;
  P=new YT.Player("pvpl",{host:"https://www.youtube-nocookie.com",videoId:it.vid,playerVars:{start:Math.floor(st),end:Math.ceil(it.e),autoplay:1,rel:0,playsinline:1,modestbranding:1,controls:0,disablekb:1,iv_load_policy:3},
   events:{onReady:function(){ready=1;try{P.unloadModule("captions");P.unloadModule("cc")}catch(e){}var c=Q[idx];if(c)P.loadVideoById({videoId:c.vid,startSeconds:st,endSeconds:c.e})},onStateChange:function(e){if(e.data===1||e.data===3){quiet()}$("pvtap").className="pvtap"+(e.data===2||e.data===-1||e.data===5?" paused":"");if(e.data===0)go(1)},onAutoplayBlocked:function(){$("pvtap").className="pvtap paused"}}})}
-function caps(it){if(CAP[it.slug]!==undefined)return;CAP[it.slug]=null;var n=0;(function g(){fetch("/api/vidsum/reelcaps?slug="+encodeURIComponent(it.slug)+"&lang="+encodeURIComponent(L)).then(function(r){return r.json()}).then(function(j){if(j&&j.caps)CAP[it.slug]=j.caps;else if(j&&j.pending&&n++<40)setTimeout(g,4000);else delete CAP[it.slug]}).catch(function(){delete CAP[it.slug]})})()}
+function caps(it){if(CAP[it.slug]!==undefined)return;CAP[it.slug]=null;var n=0;(function g(){fetch("/api/vidsum/reelcaps?slug="+encodeURIComponent(it.slug)+"&lang="+encodeURIComponent(L)).then(function(r){return r.json()}).then(function(j){if(j&&j.caps)CAP[it.slug]=j.caps;if(j&&j.pending&&n++<40)setTimeout(g,4000);else if(!(j&&j.caps))delete CAP[it.slug]}).catch(function(){delete CAP[it.slug]})})()}
 function show(dir){var it=Q[idx];$("pvt").textContent=it.t;$("pvm").textContent=(it.channel||"")+(it.channel&&it.ep?" · ":"")+(it.ep||"");$("pvcc").textContent="";
  $("pvl").className=liked[lk(it)]?"on":"";var s=$("pvs");s.className="pvs";if(dir){void s.offsetWidth;s.className="pvs "+(dir>0?"up":"dn")}
  caps(it);play();if(idx>=Q.length-3)more()}
