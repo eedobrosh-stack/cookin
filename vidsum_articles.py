@@ -509,7 +509,7 @@ def backfill_topics(limit=12, redo=False, only=None):
     return done
 
 
-LUNA_HTTP = threading.BoundedSemaphore(2)      # every LunaRoute call in the process, whoever makes it: the org limit on concurrent requests is hit when headlines, reels, translation and entities run at once
+LUNA_HTTP = threading.BoundedSemaphore(3)      # (org limit: 4 active + 8 background; 3 leaves one slot free) every LunaRoute call in the process, whoever makes it: the org limit on concurrent requests is hit when headlines, reels, translation and entities run at once
 
 
 def _luna(prompt, max_tokens=24000):
