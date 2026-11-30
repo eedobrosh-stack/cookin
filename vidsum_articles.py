@@ -538,7 +538,7 @@ def _luna(prompt, max_tokens=24000):
         _tok_log(LUNA_MODEL, usage.get("input_tokens", 0), usage.get("output_tokens", 0))
         try:
             if i < 0 or j < i:
-                raise ValueError("no JSON in reply: " + text[:120])
+                raise ValueError(f"no JSON in reply (stop={res.get('stop_reason')}, blocks={[c.get('type') for c in res.get('content', [])]}, out_tokens={usage.get('output_tokens')}, max={max_tokens}): " + text[:120])
             return (json.loads(text[i:j + 1]), int(usage.get("input_tokens", 0)) + int(usage.get("output_tokens", 0)),
                     res.get("stop_reason"))
         except ValueError as e:                      # malformed JSON (often an unescaped quote in Hebrew): ask again
