@@ -690,18 +690,21 @@ let PV_IO = null; const PV_VIS = new Map();
 function pvObserve(el, fn){ if(!PV_IO) PV_IO = new IntersectionObserver(es=>{ es.forEach(e=>{ if(e.target.isConnected) PV_VIS.set(e.target,[e.isIntersecting?e.intersectionRatio:0, e.target._pvfn]); });
     let best=null,r=0; PV_VIS.forEach((v,k)=>{ if(!k.isConnected){ PV_VIS.delete(k); return; } if(v[0]>r){ r=v[0]; best=k; } }); if(best&&r>=.7) best._pvfn(best); else momStop(); },{threshold:[0,.4,.7,.9,1]});
   el._pvfn = fn; PV_IO.observe(el); }
+// clicking a card image: the article opens here and the full episode starts on the default platform (YouTube / Spotify...) in a new tab
+document.addEventListener('click', e=>{ const el = e.target.closest && e.target.closest('.im[data-slug]'); if(!el || e.target.closest('.pf')) return;
+  const a = DATA && DATA.items.find(x=>x.slug===el.dataset.slug); if(!a) return; e.preventDefault(); e.stopPropagation();
+  const o = pfOf(a); if(o && o.url) window.open(o.url,'_blank','noopener'); location.href = href(a); }, true);
 function reelify(root){
   if(!MOM) return; (root||document).querySelectorAll('.im[data-slug]:not(.rl)').forEach(el=>{
     const m = MOM.find(x=>x.slug===el.dataset.slug); if(!m || !(m.clips&&m.clips.length)) return; el.classList.add('rl'); let tm=0;
-    el.addEventListener('click',e=>{ const t=e.target.closest('a,button'); if(t && el.contains(t)) return; e.preventDefault(); e.stopPropagation(); const k = imIdxs(m)[0]; momOpen(m, el, k); }, true);
-    if(!MOM_TOUCH){ el.addEventListener('pointerenter',()=>{ tm=setTimeout(()=>imPlay(el),350); }); el.addEventListener('pointerleave',()=>{ clearTimeout(tm); if(MOM_LIVE&&MOM_LIVE.el===el) momStop(); }); }
+        if(!MOM_TOUCH){ el.addEventListener('pointerenter',()=>{ tm=setTimeout(()=>imPlay(el),350); }); el.addEventListener('pointerleave',()=>{ clearTimeout(tm); if(MOM_LIVE&&MOM_LIVE.el===el) momStop(); }); }
     else pvObserve(el, imPlay);
   });
 }
 function momData(m){ const a = DATA.items.find(x=>x.slug===m.slug)||{};
   return {slug:m.slug, sid:m.sid, vid:m.vid, lang:LANG, channel:a.channel||'', title:(EN?(a.title_en||a.title):a.title)||'', clips:(m.clips||[]).map(c=>({s:c.s,e:c.e,t:EN?(c.te||c.t):c.t}))}; }
 function momOpen(m,el,ci0){ const p = momPos(el); momStop(); const go=()=>window.pawedViewerOpen(momData(m), p?p.ci:(ci0||0), p?p.t:null);
-  if(window.pawedViewerOpen) return go(); const sc=document.createElement('script'); sc.src='/vidsum/reelviewer.js?v=6'; sc.onload=go; document.head.appendChild(sc); }
+  if(window.pawedViewerOpen) return go(); const sc=document.createElement('script'); sc.src='/vidsum/reelviewer.js?v=7'; sc.onload=go; document.head.appendChild(sc); }
 function momCard(m){
   const ttl = EN ? (m.te||m.t) : m.t, a = DATA.items.find(x=>x.slug===m.slug)||{};
   return '<div class="mo" data-slug="'+esc(m.slug)+'"><div class="mo-v" role="button" tabindex="0" aria-label="'+esc(ttl)+'" style="background-image:'+bg(m.vid)+'"><span class="mo-p">▶</span>'
