@@ -430,6 +430,7 @@ def _loop():
 
 YT_PROXY = os.environ.get("YT_PROXY", "").strip()          # http://user:pass@host:port, a residential proxy: lets the server fetch YouTube captions itself
 _UNITS_TRY = {}
+_YT_COOL = {"until": 0.0, "hours": 2.0}         # after a YouTube 429 through the proxy, stop asking for a while (2h, doubling to 12h); a success resets it
 
 
 def _units_path(vid):
@@ -453,6 +454,8 @@ def fetch_units(vid):
 def units_once(limit=3):
     """One pass: recent YouTube episodes with no reels get their captions fetched here (through the proxy) and their reels cut. -> number handled."""
     since = time.strftime("%Y-%m-%d", time.localtime(time.time() - 21 * 86400))
+    if time.time() < _YT_COOL["until"]:
+        return 0
     todo = [a for a in va._article_index() if rvid(a) and not a.get("reels")
             and (a.get("created") or "") >= since]
     todo.sort(key=lambda a: a.get("created") or "", reverse=True)
@@ -469,8 +472,15 @@ def units_once(limit=3):
         if not os.path.exists(_units_path(vid)):
             us, msg = fetch_units(vid)
             if not us:
+                if "Too Many Requests" in msg or "429" in msg:        # YouTube throttling the proxy address: not this video's fault
+                    _UNITS_TRY[vid] = (tries, time.time())
+                    _YT_COOL["until"] = time.time() + _YT_COOL["hours"] * 3600
+                    va.log(f"reels server units: YouTube 429, pausing caption fetches {_YT_COOL['hours']:g}h")
+                    _YT_COOL["hours"] = min(12.0, _YT_COOL["hours"] * 2)
+                    break
                 va.log(f"reels server units {vid}: {msg}")
                 continue
+            _YT_COOL["hours"] = 2.0
             with open(_units_path(vid), "w", encoding="utf-8") as f:
                 json.dump([{"i": int(u["i"]), "s": float(u["s"]), "e": float(u["e"]), "t": str(u["t"])[:600], "turn": bool(u.get("turn"))} for u in us], f, ensure_ascii=False)
             va.log(f"reels server units {vid}: {msg}")

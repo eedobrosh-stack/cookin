@@ -1,7 +1,7 @@
 """Vidsum server-side: YouTube link -> Gemini (reads the URL itself, so Render's
 blocked IP never touches YouTube) -> detailed RTL summary stored as an article
 served at /vidsum/article/<slug>."""
-import calendar, datetime, json, math, os, re, sys, threading, uuid, time, html as _html, unicodedata
+import calendar, random, datetime, json, math, os, re, sys, threading, uuid, time, html as _html, unicodedata
 import urllib.request, urllib.parse, urllib.error
 
 import multiuser
@@ -509,6 +509,9 @@ def backfill_topics(limit=12, redo=False, only=None):
     return done
 
 
+LUNA_HTTP = threading.BoundedSemaphore(2)      # every LunaRoute call in the process, whoever makes it: the org limit on concurrent requests is hit when headlines, reels, translation and entities run at once
+
+
 def _luna(prompt, max_tokens=24000):
     key = (secret("LUNAROUTE_API_KEY") or "").strip()
     if not key:
@@ -520,12 +523,13 @@ def _luna(prompt, max_tokens=24000):
                                      headers={"Authorization": "Bearer " + key, "anthropic-version": "2023-06-01",
                                               "content-type": "application/json"})
         try:
-            with urllib.request.urlopen(req, timeout=900) as r:
-                res = json.loads(r.read().decode())
+            with LUNA_HTTP:
+                with urllib.request.urlopen(req, timeout=900) as r:
+                    res = json.loads(r.read().decode())
         except urllib.error.HTTPError as e:
             last = e.read().decode()[:400]
             if e.code in (429, 500, 502, 503, 529) and attempt < 3:
-                time.sleep(15 * (attempt + 1))
+                time.sleep(15 * (attempt + 1) + random.random() * 10)
                 continue
             raise RuntimeError(f"luna {e.code}: {last}")
         text = "".join(c.get("text", "") for c in res.get("content", []) if c.get("type") == "text")
