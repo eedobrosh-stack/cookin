@@ -414,7 +414,7 @@ def _gemini(parts, media_low=True, schema=None, max_out=32768, vid=None):
             req = urllib.request.Request(url, data=json.dumps(body).encode(),
                                          headers={"Content-Type": "application/json"})
             try:
-                with urllib.request.urlopen(req, timeout=900) as r:
+                with urllib.request.urlopen(req, timeout=1800) as r:
                     res = json.loads(r.read().decode())
                 break
             except urllib.error.HTTPError as e:
@@ -532,6 +532,13 @@ def _luna(prompt, max_tokens=24000):
                 time.sleep(15 * (attempt + 1) + random.random() * 10)
                 continue
             raise RuntimeError(f"luna {e.code}: {last}")
+        except (TimeoutError, urllib.error.URLError, ConnectionError, OSError) as e:      # LunaRoute queues instead of failing: a slow call is not a failed one, ask again
+            last = str(e)[:200]
+            if attempt < 3:
+                log(f"vidsum luna slow/unreachable (attempt {attempt + 1}): {last}")
+                time.sleep(20)
+                continue
+            raise RuntimeError("luna unreachable: " + last)
         text = "".join(c.get("text", "") for c in res.get("content", []) if c.get("type") == "text")
         i, j = text.find("{"), text.rfind("}")
         usage = res.get("usage") or {}
