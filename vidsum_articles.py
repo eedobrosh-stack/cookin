@@ -1834,7 +1834,7 @@ def stats_report():
     rl_day, awaiting = {}, 0
     since21 = time.strftime("%Y-%m-%d", time.localtime(now - 21 * 86400))
     for a in _article_index():
-        md = vidsum_render.reel_media(a)
+        md = vidsum_render.reel_media(a) if a.get("reels") else None
         if not md:
             if not a.get("reels") and (a.get("created") or "") >= since21 and (vidsum_render.reel_vid(a) or (a.get("kind") == "rss" and a.get("audio"))):
                 awaiting += 1
