@@ -1762,7 +1762,7 @@ def _news_items_build():
                                 **{l: [nd(e["title"]), nd(e.get("lead") or e.get("standfirst") or "")] for l, e in (a.get("tr") or {}).items()}}} if (a.get("tr") or a.get("trh")) else {}),
                     "pf": (pl := vidsum_render.platform_links(a, a.get("kind") == "rss")),
                     "pfa": {k: ap for k, ap in ((k, vidsum_render._pf_app(k, u)) for k, u in pl.items()) if ap},
-                    **({"rl": pawed_bm.short_id(a["slug"])} if a.get("reels") and vidsum_render.reel_vid(a) else {})})
+                    **({"rl": pawed_bm.short_id(a["slug"])} if vidsum_render.reel_media(a) else {})})
     return out
 
 
@@ -1830,7 +1830,37 @@ def stats_report():
     for n in range(59, -1, -1):
         d = time.strftime("%Y-%m-%d", time.localtime(now - n * 86400))
         days.append({"d": d, **(daily.get(d) or {"pod": 0, "vid": 0})})
-    return {"ok": True, "now": time.strftime("%Y-%m-%d %H:%M:%S"), "frames": [k for k, _ in STAT_FRAMES], "totals": tot,
+    rl_tot = {k: {"total": 0, "video": 0, "podcast_yt": 0, "audio": 0} for k, _ in STAT_FRAMES}
+    rl_day, awaiting = {}, 0
+    since21 = time.strftime("%Y-%m-%d", time.localtime(now - 21 * 86400))
+    for a in _article_index():
+        md = vidsum_render.reel_media(a)
+        if not md:
+            if not a.get("reels") and (a.get("created") or "") >= since21 and (vidsum_render.reel_vid(a) or (a.get("kind") == "rss" and a.get("audio"))):
+                awaiting += 1
+            continue
+        cat = "audio" if not md.get("vid") else ("podcast_yt" if a.get("kind") == "rss" else "video")
+        f = (a.get("reels_at") or a.get("created") or "")[:19]
+        try:
+            t = time.mktime(time.strptime(f, "%Y-%m-%d %H:%M:%S"))
+        except ValueError:
+            t = 0
+        dd = rl_day.setdefault(time.strftime("%Y-%m-%d", time.localtime(t)) if t else "", {"video": 0, "podcast_yt": 0, "audio": 0})
+        dd[cat] += 1
+        for k, _ in STAT_FRAMES:
+            if cut[k] is not None and t < cut[k]:
+                continue
+            rl_tot[k]["total"] += 1
+            rl_tot[k][cat] += 1
+    before = sum(sum(v.values()) for d, v in rl_day.items() if d < time.strftime("%Y-%m-%d", time.localtime(now - 59 * 86400)))
+    rdays, cum = [], before
+    for n in range(59, -1, -1):
+        d = time.strftime("%Y-%m-%d", time.localtime(now - n * 86400))
+        v = rl_day.get(d) or {"video": 0, "podcast_yt": 0, "audio": 0}
+        cum += sum(v.values())
+        rdays.append({"d": d, **v, "cum": cum})
+    reels_stats = {"totals": rl_tot, "daily": rdays, "awaiting": awaiting, "all_time": rl_tot["all"]["total"]}
+    return {"ok": True, "now": time.strftime("%Y-%m-%d %H:%M:%S"), "frames": [k for k, _ in STAT_FRAMES], "totals": tot, "reels": reels_stats,
             "by_lang": sorted(by_lang.values(), key=lambda x: -x["counts"]["all"]),
             "by_origin": sorted(by_origin.values(), key=lambda x: -x["counts"]["all"]),
             "translations": {k: [{"lang": l, "name": LANG_NAMES.get(l, l), "count": n} for l, n in sorted(v.items(), key=lambda kv: -kv[1])] for k, v in trans.items()},

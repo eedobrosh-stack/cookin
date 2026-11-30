@@ -11,6 +11,17 @@ import json, os, re, threading, time
 import vidsum_articles as va
 
 rvid = lambda a: va.vidsum_render.reel_vid(a)
+rmedia = lambda a: va.vidsum_render.reel_media(a)
+
+
+def ukey(a):
+    """Key of the word-timed units file of an article: the YouTube id, or (audio reels) the podcast episode's own id."""
+    v = rvid(a)
+    if v:
+        return v
+    if a.get("kind") == "rss" and a.get("audio") and a.get("vid") and os.path.exists(os.path.join(va.TR_DIR, a["vid"] + ".units.json")):
+        return a["vid"]
+    return ""
 
 GEMS_AUTO = os.environ.get("VIDSUM_GEMS_AUTO", "0") == "1"
 GEMS_DAILY_CAP = int(os.environ.get("VIDSUM_GEMS_DAILY_CAP", "40"))
@@ -295,7 +306,7 @@ def reels(slug):
         _BUSY.add(slug)
     try:
         a = _full_article(slug)
-        units = _load_units(rvid(a))
+        units = _load_units(ukey(a))
         if not units:
             return False, "no word-timed units uploaded for this video"
         al = va.audio_lang(a, None) or "he"
@@ -468,21 +479,180 @@ def units_once(limit=3):
     return n
 
 
+
+# ---- audio reels: podcast episodes with no video. The stored transcript ([m:ss] blocks of ~30 s) is cut into caption-sized pseudo units, the reels are cut on those with the
+# same model prompt, and each reel edge is snapped to the nearest real pause in the audio (ffmpeg silencedetect) so a clip starts and ends in silence. ----
+_AUDIO_TRY = {}
+AUDIO_MAX_MB = 220
+
+
+def audio_units(a):
+    """-> [{i,s,e,t,turn}] from the stored transcript: each timed block is split into sentence-sized chunks, timed in proportion to their length."""
+    import stt_test
+    with open(os.path.join(va.TR_DIR, a["vid"] + ".json"), encoding="utf-8") as f:
+        tr = json.load(f)
+    blocks = stt_test._blocks(tr.get("transcript") or "")
+    if len(blocks) < 6:
+        return []
+    units = []
+    for k, (t0, text) in enumerate(blocks):
+        t1 = blocks[k + 1][0] if k + 1 < len(blocks) else t0 + 30
+        if t1 <= t0:
+            t1 = t0 + 30
+        t1 = min(t1, t0 + 90)
+        sents = [x for x in re.split(r"(?<=[.!?\u2026\u061f\u3002])\s+", text.strip()) if x]
+        chunks = []
+        for sn in sents:
+            w = sn.split()
+            if len(w) > 13:                                   # a run-on sentence: pieces of ~10 words
+                for j in range(0, len(w), 10):
+                    chunks.append(" ".join(w[j:j + 10]))
+            elif len(sn) > 40 or not chunks:
+                chunks.append(sn)
+            else:
+                chunks[-1] += " " + sn
+        tot = sum(len(c) for c in chunks) or 1
+        pos = t0
+        for c in chunks:
+            d = (t1 - t0) * len(c) / tot
+            units.append({"s": round(pos, 2), "e": round(pos + d, 2), "t": c, "turn": False})
+            pos += d
+    for i, u in enumerate(units):
+        u["i"] = i
+    return units
+
+
+def _silences(path):
+    """-> [(start, end)] of pauses of >= 0.3 s in an audio file (ffmpeg silencedetect)"""
+    import subprocess
+    import imageio_ffmpeg
+    p = subprocess.run([imageio_ffmpeg.get_ffmpeg_exe(), "-nostats", "-hide_banner", "-i", path, "-vn", "-af", "silencedetect=noise=-32dB:d=0.3", "-f", "null", "-"],
+                       capture_output=True, text=True, timeout=900)
+    out, st = [], None
+    for ln in (p.stderr or "").splitlines():
+        m = re.search(r"silence_start: (-?[\d.]+)", ln)
+        if m:
+            st = max(0.0, float(m.group(1)))
+        m = re.search(r"silence_end: (-?[\d.]+)", ln)
+        if m and st is not None:
+            out.append((st, float(m.group(1))))
+            st = None
+    return out
+
+
+def _download(url, path):
+    import urllib.request
+    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (compatible; PawedBot/1.0)"})
+    n = 0
+    with urllib.request.urlopen(req, timeout=60) as r, open(path, "wb") as f:
+        while True:
+            b = r.read(1 << 20)
+            if not b:
+                break
+            n += len(b)
+            if n > AUDIO_MAX_MB << 20:
+                raise ValueError("audio file too large")
+            f.write(b)
+    return n
+
+
+def _snap(reels_, sil):
+    """move each reel's start / end to the nearest pause (within 6 s): start where the speech resumes, end where it stops"""
+    out = []
+    for g in reels_:
+        ps, pe = g["ps"], g["pe"]
+        c1 = [(abs(se - ps), se) for ss, se in sil if abs(se - ps) <= 6]
+        c2 = [(abs(ss - pe), ss) for ss, se in sil if abs(ss - pe) <= 6]
+        n1 = max(0.0, min(c1)[1] - 0.12) if c1 else ps
+        n2 = min(c2)[1] + 0.3 if c2 else pe
+        if 8 <= n2 - n1 <= 95:
+            g = {**g, "ps0": ps, "pe0": pe, "ps": round(n1, 2), "pe": round(n2, 2)}
+        out.append(g)
+    return out
+
+
+def audio_reels(slug):
+    """Cut and store the audio reels of one podcast episode. -> (ok, message)"""
+    import tempfile
+    a = _full_article(slug)
+    if a.get("kind") != "rss" or rvid(a) or not a.get("audio") or not a.get("vid"):
+        return False, "not an audio-only podcast episode"
+    if not os.path.exists(os.path.join(va.TR_DIR, a["vid"] + ".json")):
+        return False, "no stored transcript"
+    if not os.path.exists(os.path.join(va.TR_DIR, a["vid"] + ".units.json")):
+        us = audio_units(a)
+        if not us:
+            return False, "transcript too short"
+        with open(os.path.join(va.TR_DIR, a["vid"] + ".units.json"), "w", encoding="utf-8") as f:
+            json.dump(us, f, ensure_ascii=False)
+    ok, msg = reels(slug)
+    if not ok:
+        return False, msg
+    a = _full_article(slug)
+    note = ""
+    try:
+        with tempfile.TemporaryDirectory() as td:
+            fp = os.path.join(td, "a.mp3")
+            _download(a["audio"], fp)
+            sil = _silences(fp)
+        a["reels"] = _snap(a["reels"], sil)
+        note = f"; snapped to {len(sil)} pauses"
+    except Exception as ex:
+        note = f"; no snapping ({va._scrub(str(ex))[:80]})"
+    with va.LOCK:
+        cur = _full_article(slug)
+        cur["reels"] = a["reels"]
+        cur["reels_audio"] = True
+        va._write_article(cur)
+    return True, msg + note
+
+
+def audio_once(limit=1):
+    """One pass: recent podcast episodes without a video version and without reels get audio reels. -> number handled."""
+    since = time.strftime("%Y-%m-%d", time.localtime(time.time() - 21 * 86400))
+    todo = [a for a in va._article_index() if a.get("kind") == "rss" and not rvid(a) and a.get("audio") and not a.get("reels")
+            and (a.get("created") or "") >= since and (a.get("_min") or 0) <= 180]
+    todo.sort(key=lambda a: a.get("created") or "", reverse=True)
+    n = 0
+    for a in todo:
+        slug = a["slug"]
+        tries, last = _AUDIO_TRY.get(slug, (0, 0))
+        if tries >= 3 or time.time() - last < 3600 or slug in _BUSY:
+            continue
+        if not os.path.exists(os.path.join(va.TR_DIR, (a.get("vid") or "x") + ".json")):
+            continue
+        if n >= limit:
+            break
+        n += 1
+        _AUDIO_TRY[slug] = (tries + 1, time.time())
+        try:
+            res = audio_reels(slug)
+        except Exception as ex:
+            res = (False, va._scrub(str(ex))[:200])
+        _LAST[slug] = {"ok": bool(res[0]), "msg": str(res[1])[:300]}
+        va.log(f"audio reels {slug[:40]}: {res[0]} {str(res[1])[:120]}")
+    return n
+
+
 def _units_loop():
     time.sleep(240)
     while True:
         try:
-            units_once()
+            if YT_PROXY:
+                units_once()
         except Exception as ex:
             va.log(f"reels server units loop error: {va._scrub(str(ex))[:160]}")
+        try:
+            audio_once()
+        except Exception as ex:
+            va.log(f"audio reels loop error: {va._scrub(str(ex))[:160]}")
         time.sleep(1200)
 
 
 def start():
     if GEMS_AUTO:
         threading.Thread(target=_loop, daemon=True).start()
-    if YT_PROXY:
-        threading.Thread(target=_units_loop, daemon=True).start()
+    threading.Thread(target=_units_loop, daemon=True).start()
 
 
 def moment_html(a, n, lang="he"):
@@ -790,13 +960,13 @@ def moments_feed(limit=150):
     nd = va.vidsum_render.nodash
     rows = []
     for a in va._article_index():
-        if not rvid(a) or not a.get("reels"):
+        if not rmedia(a):
             continue
         src, picks = reel_picks(a, 4)
         if src != "reels" or not picks:
             continue
         g = a["reels"][picks[0]]
-        rows.append({"slug": a["slug"], "sid": va.pawed_bm.short_id(a["slug"]), "vid": rvid(a), "s": g.get("ps", g["cs"]), "e": g.get("pe", g["ce"] + 2), "n": len(picks),
+        rows.append({"slug": a["slug"], "sid": va.pawed_bm.short_id(a["slug"]), "vid": rvid(a), **({"au": rmedia(a)["au"], "img": rmedia(a)["img"]} if not rvid(a) else {}), "s": g.get("ps", g["cs"]), "e": g.get("pe", g["ce"] + 2), "n": len(picks),
                      "t": nd(g.get("t") or ""), "te": nd(g.get("te") or g.get("t") or ""), "x": nd(g.get("sum") or ""), "xe": nd(g.get("sum_en") or g.get("sum") or ""),
                      "clips": [{"s": a["reels"][i].get("ps", a["reels"][i]["cs"]), "e": a["reels"][i].get("pe", a["reels"][i]["ce"] + 2),
                                 "t": nd(a["reels"][i].get("t") or ""), "te": nd(a["reels"][i].get("te") or a["reels"][i].get("t") or "")} for i in picks]})
@@ -810,7 +980,7 @@ def article_player_html(a, lang="he", r=0):
     """-> (html block, moments list) for an article page: the reels deck (an iframe of /reel/<slug>?embed=1) plus the clip list the render uses for per-section chips."""
     import html as H
     import urllib.parse
-    if not rvid(a) or not a.get("reels"):
+    if not rmedia(a):
         return "", None
     src, picks = reel_picks(a, 4)
     if src != "reels" or not picks:
@@ -823,11 +993,11 @@ def article_player_html(a, lang="he", r=0):
     head = "רגעים מהפרק" if he else "Moments from this episode"
     import vidsum_deck
     ch = nd(a.get("channel") or "")
-    rdata = json.dumps({"slug": a["slug"], "sid": va.pawed_bm.short_id(a["slug"]), "vid": rvid(a), "lang": lang, "channel": ch, "title": nd((a.get("title") if he else ((a.get("en") or {}).get("title") or a.get("title"))) or ""),
+    rdata = json.dumps({"slug": a["slug"], "sid": va.pawed_bm.short_id(a["slug"]), "vid": rvid(a), "au": rmedia(a).get("au", ""), "img": rmedia(a).get("img", ""), "lang": lang, "channel": ch, "title": nd((a.get("title") if he else ((a.get("en") or {}).get("title") or a.get("title"))) or ""),
                         "clips": [{"s": a["reels"][i].get("ps", a["reels"][i]["cs"]), "e": a["reels"][i].get("pe", a["reels"][i]["ce"] + 2), "t": ms[k]["t"]} for k, i in enumerate(picks)]},
                        ensure_ascii=False).replace("</", "<\\/")
     auto = '<script>(function(){var m=location.search.match(/[?&]r=(\\d+)/)||location.pathname.match(/^\\/r\\/[0-9a-z]{8}\\/(\\d+)/);if(m&&window.pawedOpenReel)setTimeout(function(){window.pawedOpenReel(Math.max(0,(+m[1]||1)-1))},400)})();</script>'
-    blk = (f'<script>window.PAWED_R={rdata};</script><script src="/vidsum/reelviewer.js?v=7"></script>' + auto) + (f'<section id="pawed-moments" style="margin:0 0 26px"><h4 style="margin:0 0 8px;font-size:14px;color:#6d3fc9">{H.escape(head)}</h4>'
+    blk = (f'<script>window.PAWED_R={rdata};</script><script src="/vidsum/reelviewer.js?v=8"></script>' + auto) + (f'<section id="pawed-moments" style="margin:0 0 26px"><h4 style="margin:0 0 8px;font-size:14px;color:#6d3fc9">{H.escape(head)}</h4>'
            f'<iframe id="pawed-mo-f" src="{H.escape(u)}" title="{H.escape(head)}" allow="autoplay; encrypted-media; fullscreen" '
            'style="width:100%;height:420px;border:0;display:block"></iframe>'
            '<script>(function(){var f=document.getElementById("pawed-mo-f");addEventListener("message",function(m){if(m.source!==f.contentWindow||!m.data)return;'

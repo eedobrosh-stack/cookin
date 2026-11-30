@@ -709,7 +709,7 @@ function kenify(root){ (root||document).querySelectorAll('.im[data-slug]:not(.rl
   else { el.addEventListener('pointerenter',()=>el.classList.add('kb-on')); el.addEventListener('pointerleave',()=>el.classList.remove('kb-on')); } }); }
 function reelify(root){
   if(!MOM) return; setTimeout(()=>kenify(root),0); (root||document).querySelectorAll('.im[data-slug]:not(.rl)').forEach(el=>{
-    const m = MOM.find(x=>x.slug===el.dataset.slug); if(!m || !(m.clips&&m.clips.length)) return; el.classList.add('rl'); let tm=0;
+    const m = MOM.find(x=>x.slug===el.dataset.slug); if(!m || !m.vid || !(m.clips&&m.clips.length)) return; el.classList.add('rl'); let tm=0;
         if(!MOM_TOUCH){ el.addEventListener('pointerenter',()=>{ tm=setTimeout(()=>imPlay(el),350); }); el.addEventListener('pointerleave',()=>{ clearTimeout(tm); if(MOM_LIVE&&MOM_LIVE.el===el) momStop(); }); }
     else pvObserve(el, imPlay);
   });
@@ -717,7 +717,7 @@ function reelify(root){
 function momData(m){ const a = DATA.items.find(x=>x.slug===m.slug)||{};
   return {slug:m.slug, sid:m.sid, vid:m.vid, lang:LANG, channel:a.channel||'', title:(EN?(a.title_en||a.title):a.title)||'', clips:(m.clips||[]).map(c=>({s:c.s,e:c.e,t:EN?(c.te||c.t):c.t}))}; }
 function momOpen(m,el,ci0){ const p = momPos(el); momStop(); const go=()=>window.pawedViewerOpen(momData(m), p?p.ci:(ci0||0), p?p.t:null);
-  if(window.pawedViewerOpen) return go(); const sc=document.createElement('script'); sc.src='/vidsum/reelviewer.js?v=7'; sc.onload=go; document.head.appendChild(sc); }
+  if(window.pawedViewerOpen) return go(); const sc=document.createElement('script'); sc.src='/vidsum/reelviewer.js?v=8'; sc.onload=go; document.head.appendChild(sc); }
 function momCard(m){
   const ttl = EN ? (m.te||m.t) : m.t, a = DATA.items.find(x=>x.slug===m.slug)||{};
   return '<div class="mo" data-slug="'+esc(m.slug)+'"><div class="mo-v" role="button" tabindex="0" aria-label="'+esc(ttl)+'" style="background-image:'+bg(m.vid)+'"><span class="mo-p">▶</span>'
@@ -726,7 +726,7 @@ function momCard(m){
 }
 function momFill(){
   const host = document.getElementById('moments'); if(!host || !MOM) return;
-  const list = MOM.filter(m=>MOM_HAVE.has(m.slug)).slice(0,40);
+  const list = MOM.filter(m=>MOM_HAVE.has(m.slug) && m.vid).slice(0,40);
   if(!list.length){ host.remove(); return; }
   MOMV = list;
   host.innerHTML = '<div class="mo-bar"><b>'+(EN?'Moments':'רגעים')+'</b>'+(MOM_TOUCH?'':(MOM_GESTURE?'':'<small id="mohint" style="margin-inline-start:auto;margin-inline-end:10px;font-size:12px;opacity:.9">'+(EN?'🔇 Click anywhere on the page for sound':'🔇 לחצו בכל מקום בדף להפעלת סאונד')+'</small>')+'<button type="button" id="mosnd" aria-pressed="'+MOM_SOUND+'">'+(MOM_SOUND?'🔊':'🔇')+'</button>')+'</div><div class="mo-rail">'+list.map(momCard).join('')+'</div>';

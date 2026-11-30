@@ -224,6 +224,16 @@ def reel_vid(a):
     return m.group(1) if m else ""
 
 
+def reel_media(a):
+    """What an article's reels play from: {"vid": youtube id} | {"vid": "", "au": audio file url, "img": cover} (audio reels of a podcast with no video) | None."""
+    v = reel_vid(a)
+    if v:
+        return {"vid": v}
+    if a.get("reels_audio") and a.get("audio") and a.get("reels"):
+        return {"vid": "", "au": a["audio"], "img": a.get("image") or ""}
+    return None
+
+
 def platform_links(a, rss):
     """{platform: url} for the platforms this episode is on"""
     lk = a.get("links") or {}

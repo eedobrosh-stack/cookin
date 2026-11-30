@@ -226,6 +226,9 @@
     <div class="cards" id="cards"></div>
     <section class="panel"><h2>Added per day (last 60 days)</h2><p class="note">Podcast episodes vs YouTube videos.</p><div class="daily" id="daily"></div>
       <div class="legend"><i style="background:#e3222b"></i>Podcasts <i style="background:#1556d6;margin-inline-start:12px"></i>Videos</div></section>
+    <section class="panel"><h2>Episodes with reels</h2><p class="note">All-time tally of episodes that have reels (counted by the day their reels were made), by where the reels play from: the episode's own YouTube video, a podcast's YouTube version, or the podcast's audio.</p>
+      <div class="cards" id="rcards"></div><div class="daily" id="rdaily"></div>
+      <div class="legend"><i style="background:#1556d6"></i>Video <i style="background:#e3222b;margin-inline-start:12px"></i>Podcast (YouTube version) <i style="background:#2a9d5c;margin-inline-start:12px"></i>Podcast (audio)</div><p class="note" id="rnote"></p></section>
     <section class="panel"><h2>By source language</h2><p class="note">The language spoken in the episode. Podcasts = RSS episodes.</p><div id="bylang"></div></section>
     <section class="panel"><h2>By content origin</h2><p class="note">The country the show comes from (English shows from the UK, Canada or Australia are told apart from US ones; other languages map to their home country). 🌐 = unknown.</p><div id="byorigin"></div></section>
     <section class="panel"><h2>Translations available</h2><p class="note">How many of the articles in this time frame exist in each language. Hebrew is the base summary, so it is always 100%.</p><div id="trans"></div></section>
@@ -247,6 +250,12 @@ function drawStats() {
   $('frames').querySelectorAll('button').forEach(b => b.onclick = () => { FR = b.dataset.k; drawStats(); });
   $('cards').innerHTML = [['Articles added', t.articles], ['Podcast episodes', t.podcasts], ['YouTube videos', t.videos]]
     .map(([l, n]) => '<div class="card"><b>' + n.toLocaleString() + '</b><span>' + l + '</span></div>').join('');
+  const R = ST.reels, rt = R.totals[FR];
+  $('rcards').innerHTML = [['Episodes with reels (' + FL[FR].toLowerCase() + ')', rt.total], ['Video', rt.video], ['Podcast, YouTube version', rt.podcast_yt], ['Podcast, audio', rt.audio], ['All time', R.all_time]]
+    .map(([l, n]) => '<div class="card"><b>' + n.toLocaleString() + '</b><span>' + l + '</span></div>').join('');
+  const rmx = Math.max(1, ...R.daily.map(d => d.video + d.podcast_yt + d.audio));
+  $('rdaily').innerHTML = R.daily.map(d => '<div title="' + d.d + ': ' + d.video + ' video, ' + d.podcast_yt + ' podcast YT, ' + d.audio + ' podcast audio (total so far ' + d.cum + ')"><i style="background:#2a9d5c;height:' + (110 * d.audio / rmx) + 'px"></i><i class="p" style="height:' + (110 * d.podcast_yt / rmx) + 'px"></i><i class="v" style="height:' + (110 * d.video / rmx) + 'px"></i></div>').join('');
+  $('rnote').textContent = R.awaiting + ' recent episodes (created in the last 21 days) are still waiting for their reels.';
   const mx = Math.max(1, ...ST.daily.map(d => d.pod + d.vid));
   $('daily').innerHTML = ST.daily.map(d => '<div title="' + d.d + ': ' + d.pod + ' podcasts, ' + d.vid + ' videos"><i class="v" style="height:' + (110 * d.vid / mx) + 'px"></i><i class="p" style="height:' + (110 * d.pod / mx) + 'px"></i></div>').join('');
   const lmax = Math.max(1, ...ST.by_lang.map(l => l.counts[FR]));

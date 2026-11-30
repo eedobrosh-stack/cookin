@@ -32,7 +32,7 @@ def _lines_for(a, units):
 def reel_caps(a, lang):
     """-> [[{s,e,t}] per clip] with t in `lang`: the caption text itself when the episode already speaks that language, else a cached translation
     (one background model call per episode and language, deduplicated and capped per hour). -> (clips or None, 'ok'|'pending'|'none')."""
-    units = vg._load_units(rvid(a))
+    units = vg._load_units(vg.ukey(a))
     if not units:
         return None, "none"
     clips = _lines_for(a, units)
@@ -44,7 +44,7 @@ def reel_caps(a, lang):
     latin = sum(1 for ch in letters if ch.isascii()) / len(letters) if letters else 0
     if (lang == "he" and heb) or (lang == "en" and latin > 0.85):
         return clips, "ok"
-    path = os.path.join(va.TR_DIR, f"{rvid(a)}.caps.{lang}.json")
+    path = os.path.join(va.TR_DIR, f"{vg.ukey(a)}.caps.{lang}.json")
     sig = [c[0]["s"] if c else 0 for c in clips]
     try:
         with open(path, encoding="utf-8") as f:
@@ -53,7 +53,7 @@ def reel_caps(a, lang):
             return d["clips"], "ok"
     except Exception:
         pass
-    key = (rvid(a), lang)
+    key = (vg.ukey(a), lang)
     if key in _CAP_RUN:
         return None, "pending"
     hr = time.strftime("%Y%m%d%H")
@@ -63,7 +63,7 @@ def reel_caps(a, lang):
         return None, "none"
     _CAP_HOUR["n"] += 1
     _CAP_RUN.add(key)
-    threading.Thread(target=_translate, args=(rvid(a), lang, clips, sig, path), daemon=True).start()
+    threading.Thread(target=_translate, args=(vg.ukey(a), lang, clips, sig, path), daemon=True).start()
     return None, "pending"
 
 
@@ -100,6 +100,8 @@ _CSS = """:root{--ink:#1c1b19;--muted:#6b665d;--line:#e4dfd3;--ac:#6d3fc9}
 .sl{flex:0 0 82%;scroll-snap-align:center;aspect-ratio:16/9;position:relative;border-radius:14px;overflow:hidden;background:#000 center/cover no-repeat;cursor:pointer;
  transform:scale(.9);opacity:.6;transition:transform .25s,opacity .25s}
 .sl.on{transform:none;opacity:1}
+@keyframes kbz{from{transform:scale(1)}to{transform:scale(1.3) translate(-4%,-3%)}}
+.sl.au::before{content:"";position:absolute;inset:0;background:inherit;background-size:cover;background-position:center}.sl.au.on::before{animation:kbz 5s ease-in-out infinite alternate}
 .sl::after{content:"";position:absolute;inset:0;background:linear-gradient(transparent 45%,rgba(0,0,0,.78))}
 .sl iframe{position:absolute;inset:0;width:100%;height:100%;border:0;pointer-events:none}.sl.pv .pb{display:none}
 .sl .tt{position:absolute;z-index:1;inset-inline:14px;bottom:12px;color:#fff;font-weight:800;font-size:clamp(15px,2.6vw,22px);line-height:1.3;text-shadow:0 1px 8px rgba(0,0,0,.6)}
@@ -147,7 +149,7 @@ function pvMount(){if(!PV)return;clearTimeout(PV.loop);if(PV.f)PV.f.remove();var
  f.addEventListener("load",function(){function q(){try{["captions","cc"].forEach(function(m){f.contentWindow.postMessage(JSON.stringify({event:"command",func:"unloadModule",args:[m]}),"*")})}catch(e){}}try{f.contentWindow.postMessage(JSON.stringify({event:"listening",id:1,channel:"widget"}),"*")}catch(e){}q();setTimeout(q,1500)});
  sl.forEach(function(s,k){s.classList.toggle("pv",k===PV.j)});sl[PV.j].insertBefore(f,sl[PV.j].firstChild);PV.loop=setTimeout(pvNext,(c.e-c.s+3)*1000)}
 function pvNext(){if(!PV)return;PV.j=(PV.j+1)%R.clips.length;select(PV.j,0);pvMount()}
-function pvStart(j){if(started||(PV&&PV.j===j))return;pvStop();PV={j:j,f:null,loop:0,t:null,at:0};pvMount()}
+function pvStart(j){if(!R.vid||started||(PV&&PV.j===j))return;pvStop();PV={j:j,f:null,loop:0,t:null,at:0};pvMount()}
 function pvPos(j){if(!PV||PV.j!==j)return null;var c=R.clips[j],t=(PV.t!=null&&PV.t>=c.s-0.5)?PV.t:c.s+(Date.now()-PV.at)/1000;return Math.max(c.s,Math.min(t,c.e-1))}
 addEventListener("message",function(e){if(!PV||e.origin!=="https://www.youtube-nocookie.com"||!PV.f||e.source!==PV.f.contentWindow)return;var d;try{d=typeof e.data==="string"?JSON.parse(e.data):e.data}catch(x){return}var i=d&&d.info;if(!i)return;
  if(typeof i.currentTime==="number")PV.t=i.currentTime;if(i.playerState===1&&!PV.q){PV.q=1;try{["captions","cc"].forEach(function(m){PV.f.contentWindow.postMessage(JSON.stringify({event:"command",func:"unloadModule",args:[m]}),"*")})}catch(e){}}if(i.playerState===0)pvNext()});
@@ -172,9 +174,10 @@ mark();setTimeout(function(){center();H()},60);addEventListener("load",function(
 
 def deck_html(a, lang="he", r0=0, base=""):
     """The deck document (iframe content). None when the episode has no YouTube video or no reels."""
+    md = va.vidsum_render.reel_media(a)
     yt = rvid(a)
     src, picks = vg.reel_picks(a, 4)
-    if not yt or src != "reels" or not picks:
+    if not md or src != "reels" or not picks:
         return None
     he = lang == "he"
     nd = va.vidsum_render.nodash
@@ -188,9 +191,10 @@ def deck_html(a, lang="he", r0=0, base=""):
          "done": "זה היה הטעימה. הפרק המלא:" if he else "That was the taste. The full episode:", "full": "לפרק המלא ביוטיוב" if he else "Watch the full episode on YouTube",
          "prev": "הקודם" if he else "Previous", "next": "הבא" if he else "Next"}
     thumb = f"https://i.ytimg.com/vi/{rvid(a)}/maxresdefault.jpg"
-    slides = "".join(f'<div class="sl" role="button" tabindex="0" aria-label="{e(c["t"])}" style="background-image:url({thumb}),url(https://i.ytimg.com/vi/{rvid(a)}/hqdefault.jpg)">'
+    bgi = (f"url({thumb}),url(https://i.ytimg.com/vi/{rvid(a)}/hqdefault.jpg)" if yt else (f"url({e(md['img'])})" if md.get("img") else "linear-gradient(135deg,#3b2a6b,#6d3fc9)"))
+    slides = "".join(f'<div class="sl{"" if yt else " au"}" role="button" tabindex="0" aria-label="{e(c["t"])}" style="background-image:{bgi}">'
                      f'<span class="nm">{k + 1}/{len(clips)}</span><span class="tt" dir="auto">{e(c["t"])}</span><span class="pb"></span></div>' for k, c in enumerate(clips))
-    data = json.dumps({"vid": rvid(a), "clips": clips, "r0": r0, "of": L["of"], "base": base,
+    data = json.dumps({"vid": rvid(a), "au": md.get("au", ""), "clips": clips, "r0": r0, "of": L["of"], "base": base,
                        "caps": "/api/vidsum/reelcaps?slug=" + urllib.parse.quote(a["slug"]) + "&lang=" + urllib.parse.quote(lang)}, ensure_ascii=False).replace("</", "<\\/")
     rtl = lang in ("he", "ar")
     return (f'<!doctype html><html lang="{e(lang)}" dir="{"rtl" if he else "ltr"}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
@@ -200,7 +204,7 @@ def deck_html(a, lang="he", r0=0, base=""):
             f'<div class="pw" id="pw"><div id="pl"></div></div><div class="cc" id="ccw" dir="{"rtl" if rtl else "ltr"}"><span id="ccs"></span></div></div>'
             f'<div class="bar" id="bar">{"".join("<i></i>" for _ in clips)}</div><div class="cap" id="cap" dir="auto"><b></b></div>'
             f'<div class="ctl"><span id="pos"></span></div>'
-            f'<div id="end"><b>{e(L["done"])}</b><br><a class="b" href="https://www.youtube.com/watch?v={e(rvid(a))}" target="_blank" rel="noopener">{e(L["full"])}</a></div></div>'
+            f'<div id="end"><b>{e(L["done"])}</b><br>' + (f'<a class="b" href="https://www.youtube.com/watch?v={e(rvid(a))}" target="_blank" rel="noopener">{e(L["full"])}</a>' if yt else "") + '</div></div>'
             f'<script>var R={data};{_JS}</script></body></html>')
 
 
@@ -211,7 +215,7 @@ import random
 def reel_feed(cur, seen, rows, ui_lang, n_eps=3):
     """Next reels for the fullscreen viewer: n_eps episodes, 2 reels each. Same language and category as the episode the viewer was opened from;
     an English episode (the joker language) can appear in any slot. `rows` = news rows the viewer may see, `cur` = the starting episode's row."""
-    arts = {a["slug"]: a for a in va._article_index() if a.get("reels") and rvid(a)}
+    arts = {a["slug"]: a for a in va._article_index() if va.vidsum_render.reel_media(a)}
     pool = [r for s, r in rows.items() if s in arts and s not in seen]
     cl = cur.get("lang")
     ct = set(cur.get("topics") or [cur.get("topic")])
@@ -241,7 +245,7 @@ def reel_feed(cur, seen, rows, ui_lang, n_eps=3):
         top = sorted(range(len(picks)), key=lambda k: -(a["reels"][picks[k]].get("rk") or 0))[:2]
         for k in sorted(top):
             g = a["reels"][picks[k]]
-            out.append({"slug": a["slug"], "sid": va.pawed_bm.short_id(a["slug"]), "vid": rvid(a), "ci": k, "s": g.get("ps", g["cs"]), "e": g.get("pe", g["ce"] + 2),
+            out.append({"slug": a["slug"], "sid": va.pawed_bm.short_id(a["slug"]), "vid": rvid(a), **({"au": a["audio"], "img": a.get("image") or ""} if not rvid(a) else {}), "ci": k, "s": g.get("ps", g["cs"]), "e": g.get("pe", g["ce"] + 2),
                         "t": nd(g["t"] if he and g.get("t") else (g.get("te") or g.get("t") or "")), "channel": nd(pick.get("channel") or ""),
                         "ep": nd((pick.get("title") if he else (pick.get("title_en") or pick.get("title"))) or "")})
     return out
@@ -255,6 +259,8 @@ VIEWER_CSS = """<style>
 .pvs.up{animation:pvu .26s ease-out}.pvs.dn{animation:pvd .26s ease-out}
 @keyframes pvu{from{transform:translateY(60px);opacity:.2}to{transform:none;opacity:1}}@keyframes pvd{from{transform:translateY(-60px);opacity:.2}to{transform:none;opacity:1}}
 .pvb{position:relative;aspect-ratio:16/9;background:#111;border-radius:12px;overflow:hidden}
+.pvimg{display:none;position:absolute;inset:0;background:#2a1d4d center/cover no-repeat;animation:pvkb 6s ease-in-out infinite alternate}.pvb.au .pvimg{display:block}.pvb.au #pvpl,.pvb.au iframe{visibility:hidden}@keyframes pvkb{from{transform:scale(1)}to{transform:scale(1.22) translate(-3%,-2%)}}
+.pvb{overflow:hidden}
 .pvb iframe,.pvb #pvpl{position:absolute;inset:0;width:100%;height:100%;border:0}
 .pvtap{position:absolute;inset:0;z-index:2;display:flex;align-items:center;justify-content:center;cursor:pointer}
 .pvtap i{display:none;width:72px;height:72px;border-radius:50%;background:rgba(0,0,0,.55);align-items:center;justify-content:center}
@@ -277,25 +283,31 @@ VIEWER_CSS = """<style>
 VIEWER_JS = r"""(function(){
 var D=null,L="he",HE=1,S={},$=function(i){return document.getElementById(i)};
 function strs(){HE=L==="he";S={copied:HE?"הקישור הועתק":"Link copied",close:HE?"סגירה":"Close",like:HE?"לייק":"Like",share:HE?"שיתוף":"Share"}}
-var Q=[],idx=0,seen=[],fetching=0,noMore=0,want=0,P=null,ready=0,el=null,open=0,pushed=0,lock=0,tmr=0,CAP={},liked={};
+var A=null,Q=[],idx=0,seen=[],fetching=0,noMore=0,want=0,P=null,ready=0,el=null,open=0,pushed=0,lock=0,tmr=0,CAP={},liked={};
 try{liked=JSON.parse(localStorage.getItem("pawed_likes")||"{}")}catch(e){}
 function build(){strs();el=document.createElement("div");el.className="pvw";el.id="pvw";el.setAttribute("role","dialog");el.setAttribute("aria-modal","true");
- el.innerHTML='<button class="pvx" id="pvx" type="button" aria-label="'+S.close+'">\u2715</button><div class="pvs" id="pvs"><div class="pvi" dir="auto"><b id="pvt"></b></div><div class="pvb"><div id="pvpl"></div><div class="pvtap" id="pvtap"><i></i></div><div class="pvp"><i id="pvbar"></i></div></div><div class="pvcc" dir="auto"><span id="pvcc"></span></div><div class="pvm" dir="auto"><span id="pvm"></span></div></div>'
+ el.innerHTML='<button class="pvx" id="pvx" type="button" aria-label="'+S.close+'">\u2715</button><div class="pvs" id="pvs"><div class="pvi" dir="auto"><b id="pvt"></b></div><div class="pvb" id="pvb"><div class="pvimg" id="pvimg"></div><div id="pvpl"></div><div class="pvtap" id="pvtap"><i></i></div><div class="pvp"><i id="pvbar"></i></div></div><div class="pvcc" dir="auto"><span id="pvcc"></span></div><div class="pvm" dir="auto"><span id="pvm"></span></div></div>'
  +'<div class="pvr"><button id="pvl" type="button" aria-label="'+S.like+'"><svg viewBox="0 0 24 24"><path d="M7 11v9H4a1 1 0 01-1-1v-7a1 1 0 011-1h3zM7 11l4-8a2.2 2.2 0 012.2 2.6L12.6 9H19a2 2 0 012 2.3l-1.3 7A2 2 0 0117.7 20H7"/></svg></button>'
  +'<button id="pvsh" type="button" aria-label="'+S.share+'"><svg viewBox="0 0 24 24"><path d="M14 4l7 7-7 7v-4c-6 0-10 1-12 5 1-7 5-11 12-12V4z"/></svg></button></div><div class="pvt" id="pvtoast">'+S.copied+'</div>';
  document.body.appendChild(el);
- $("pvx").onclick=function(){close()};$("pvl").onclick=toggleLike;$("pvsh").onclick=shareIt;$("pvtap").onclick=function(){if(!P||!ready)return;try{P.getPlayerState()===1?P.pauseVideo():P.playVideo()}catch(e){}};
+ $("pvx").onclick=function(){close()};$("pvl").onclick=toggleLike;$("pvsh").onclick=shareIt;$("pvtap").onclick=function(){var q=Q[idx];if(q&&q.au){if(A){if(A.paused){var pr=A.play();if(pr&&pr.catch)pr.catch(function(){})}else A.pause()}return}if(!P||!ready)return;try{P.getPlayerState()===1?P.pauseVideo():P.playVideo()}catch(e){}};
  el.addEventListener("wheel",function(e){e.preventDefault();if(lock)return;if(Math.abs(e.deltaY)>18){go(e.deltaY>0?1:-1)}},{passive:false});
  var y0=null;el.addEventListener("touchstart",function(e){y0=e.touches[0].clientY},{passive:true});
  el.addEventListener("touchend",function(e){if(y0===null)return;var dy=e.changedTouches[0].clientY-y0;y0=null;if(Math.abs(dy)>50)go(dy<0?1:-1)},{passive:true});
 }
 function lk(it){return it.slug+":"+it.ci}
-function item(ci){var c=D.clips[ci];return{slug:D.slug,sid:D.sid,vid:D.vid,ci:ci,s:c.s,e:c.e,t:c.t,channel:D.channel,ep:D.title}}
+function item(ci){var c=D.clips[ci];return{slug:D.slug,sid:D.sid,vid:D.vid,au:D.au||"",img:D.img||"",ci:ci,s:c.s,e:c.e,t:c.t,channel:D.channel,ep:D.title}}
 function more(){if(fetching||noMore)return;fetching=1;fetch("/api/vidsum/reelfeed?from="+encodeURIComponent(D.slug)+"&seen="+encodeURIComponent(seen.slice(-40).join(","))+"&lang="+encodeURIComponent(L)).then(function(r){return r.json()}).then(function(j){
  var its=(j&&j.items)||[];its.forEach(function(it){Q.push(it);if(seen.indexOf(it.slug)<0)seen.push(it.slug)});if(!its.length)noMore=1;fetching=0;if(want){want=0;go(1)}}).catch(function(){fetching=0;noMore=1})}
 function quiet(){try{P.unloadModule("captions");P.unloadModule("cc");P.setOption("captions","track",{})}catch(e){}}
 function loadYT(cb){if(window.YT&&YT.Player){cb();return}var s=document.createElement("script");s.src="https://www.youtube.com/iframe_api";document.head.appendChild(s);var prev=window.onYouTubeIframeAPIReady;window.onYouTubeIframeAPIReady=function(){if(prev)prev();cb()}}
+function playAudio(it,st){if(P&&ready){try{P.pauseVideo()}catch(e){}}$("pvb").className="pvb au";$("pvimg").style.backgroundImage=it.img?"url(\""+it.img.replace(/"/g,"%22")+"\")":"";$("pvtap").className="pvtap";
+ if(!A){A=document.createElement("audio");A.preload="auto";A.setAttribute("playsinline","");A.addEventListener("pause",function(){var q=Q[idx];if(open&&q&&q.au&&!A.ended&&A.currentTime<q.e-.3)$("pvtap").className="pvtap paused"});A.addEventListener("playing",function(){$("pvtap").className="pvtap"});document.body.appendChild(A)}
+ var go2=function(){try{A.currentTime=st}catch(e){}var pr=A.play();if(pr&&pr.catch)pr.catch(function(){$("pvtap").className="pvtap paused"})};
+ if(A.getAttribute("data-s")!==it.au){A.setAttribute("data-s",it.au);A.src=it.au;A.onloadedmetadata=function(){A.onloadedmetadata=null;go2()};A.load()}else go2()}
 function play(){var it=Q[idx];if(!it)return;var st=it.at!=null?it.at:it.s;it.at=null;
+ if(it.au){playAudio(it,st);return}
+ if(A){try{A.pause()}catch(e){}}$("pvb").className="pvb";
  if(P&&ready){P.loadVideoById({videoId:it.vid,startSeconds:st,endSeconds:it.e});setTimeout(quiet,1200);return}
  if(P)return;
  P=new YT.Player("pvpl",{host:"https://www.youtube-nocookie.com",videoId:it.vid,playerVars:{start:Math.floor(st),end:Math.ceil(it.e),autoplay:1,rel:0,playsinline:1,modestbranding:1,controls:0,disablekb:1,iv_load_policy:3},
@@ -314,10 +326,10 @@ function onKey(e){if(!open)return;if(e.key==="Escape"){e.preventDefault();close(
 function openV(d,ci,at){if(open||!d)return;D=d;L=D.lang||"he";strs();if(!el)build();$("pvtoast").textContent=S.copied;$("pvx").setAttribute("aria-label",S.close);ci=(ci>=0&&ci<D.clips.length)?ci:0;Q=[];for(var k=0;k<D.clips.length;k++)Q.push(item((ci+k)%D.clips.length));if(typeof at==="number"&&at>=Q[0].s&&at<Q[0].e-1)Q[0].at=at;idx=0;seen=[D.slug];noMore=0;want=0;open=1;
  el.className="pvw on";document.documentElement.style.overflow="hidden";addEventListener("keydown",onKey);try{history.pushState({pvw:1},"");pushed=1}catch(e){pushed=0}
  loadYT(function(){show(0)});more()}
-function close(fromPop){if(!open)return;open=0;if(P&&ready){try{P.stopVideo()}catch(e){}}el.className="pvw";document.documentElement.style.overflow="";removeEventListener("keydown",onKey);
+function close(fromPop){if(!open)return;open=0;if(A){try{A.pause()}catch(e){}}if(P&&ready){try{P.stopVideo()}catch(e){}}el.className="pvw";document.documentElement.style.overflow="";removeEventListener("keydown",onKey);
  if(pushed&&!fromPop){pushed=0;try{history.back()}catch(e){}}else pushed=0}
 addEventListener("popstate",function(){if(open)close(true)});
-setInterval(function(){if(!open||!P||!ready)return;var it=Q[idx];if(!it)return;var t;try{t=P.getCurrentTime()}catch(e){return}
+setInterval(function(){if(!open)return;var it=Q[idx];if(!it)return;var t;if(it.au){if(!A)return;t=A.currentTime;if(t>=it.e&&!A.paused){A.pause();go(1)}}else{if(!P||!ready)return;try{t=P.getCurrentTime()}catch(e){return}}
  var d=it.e-it.s;$("pvbar").style.width=Math.max(0,Math.min(100,(t-it.s)/d*100))+"%";var c=CAP[it.slug],ls=c&&c[it.ci]||[],tx="";for(var k=0;k<ls.length;k++){if(t>=ls[k].s-0.1&&t<ls[k].e+0.25){tx=ls[k].t;break}}$("pvcc").textContent=tx},200);
 window.pawedViewerOpen=openV;window.pawedOpenReel=function(ci,at){openV(window.PAWED_R,ci,at)};
 })();"""
