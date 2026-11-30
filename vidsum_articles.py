@@ -1796,6 +1796,9 @@ def stats_report():
     by_lang, sources, trans = {}, {}, {k: {"he": 0} for k, _ in STAT_FRAMES}
     by_origin = {}
     daily = {}
+    wk_now = int(now // (7 * 86400))
+    origin_wk = {}                      # cc -> {weeks_ago: articles}
+    origin_src = {}                     # cc -> set of sources seen in the last 12 weeks
     for i in items:
         t = ts(i)
         pod = i["kind"] == "rss"
@@ -1808,6 +1811,10 @@ def stats_report():
         od = by_origin.setdefault(oc, {"cc": oc, "counts": {k: 0 for k, _ in STAT_FRAMES}, "podcasts": {k: 0 for k, _ in STAT_FRAMES}})
         if t and time.strftime("%Y-%m-%d %H:%M", time.localtime(t)) > sd["last"]:
             sd["last"] = time.strftime("%Y-%m-%d %H:%M", time.localtime(t))
+        if t and t >= now - 84 * 86400:
+            wa = wk_now - int(t // (7 * 86400))
+            origin_wk.setdefault(oc, {})[wa] = origin_wk.setdefault(oc, {}).get(wa, 0) + 1
+            origin_src.setdefault(oc, set()).add(src)
         if t and t >= now - 60 * 86400:
             dd = daily.setdefault(time.strftime("%Y-%m-%d", time.localtime(t)), {"pod": 0, "vid": 0})
             dd["pod" if pod else "vid"] += 1
@@ -1863,6 +1870,9 @@ def stats_report():
     return {"ok": True, "now": time.strftime("%Y-%m-%d %H:%M:%S"), "frames": [k for k, _ in STAT_FRAMES], "totals": tot, "reels": reels_stats,
             "by_lang": sorted(by_lang.values(), key=lambda x: -x["counts"]["all"]),
             "by_origin": sorted(by_origin.values(), key=lambda x: -x["counts"]["all"]),
+            "origin_weekly": {"weeks": [time.strftime("%d/%m", time.localtime((wk_now - w) * 7 * 86400)) for w in range(11, -1, -1)],
+                              "rows": sorted([{"cc": cc, "sources": len(origin_src.get(cc, ())), "w": [m.get(w, 0) for w in range(11, -1, -1)]} for cc, m in origin_wk.items()],
+                                             key=lambda r: -sum(r["w"]))},
             "translations": {k: [{"lang": l, "name": LANG_NAMES.get(l, l), "count": n} for l, n in sorted(v.items(), key=lambda kv: -kv[1])] for k, v in trans.items()},
             "sources": sorted(sources.values(), key=lambda x: -x["counts"]["all"]), "daily": days,
             "note": "Added = when Pawed created the article. Podcast = RSS episode; video = YouTube episode (a podcast that publishes on YouTube counts as video)."}

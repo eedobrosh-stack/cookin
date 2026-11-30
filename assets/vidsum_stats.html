@@ -231,6 +231,7 @@
       <div class="legend"><i style="background:#1556d6"></i>Video <i style="background:#e3222b;margin-inline-start:12px"></i>Podcast (YouTube version) <i style="background:#2a9d5c;margin-inline-start:12px"></i>Podcast (audio)</div><p class="note" id="rnote"></p></section>
     <section class="panel"><h2>By source language</h2><p class="note">The language spoken in the episode. Podcasts = RSS episodes.</p><div id="bylang"></div></section>
     <section class="panel"><h2>By content origin</h2><p class="note">The country the show comes from (English shows from the UK, Canada or Australia are told apart from US ones; other languages map to their home country). 🌐 = unknown.</p><div id="byorigin"></div></section>
+    <section class="panel"><h2>Origin coverage over time</h2><p class="note">Articles added per week (last 12 weeks, newest right) by the show's origin country, with how many different sources fed it. Darker = more. Each column is a 7-day bucket labelled by its start date; the last column is the current week so far.</p><div id="origwk"></div></section>
     <section class="panel"><h2>Translations available</h2><p class="note">How many of the articles in this time frame exist in each language. Hebrew is the base summary, so it is always 100%.</p><div id="trans"></div></section>
     <section class="panel"><h2>By source</h2><p class="note">Every source and how much it added in each time frame.</p><div class="scrollx" id="sources"></div></section>
   </main>
@@ -263,6 +264,9 @@ function drawStats() {
     + ST.by_lang.filter(l => l.counts[FR]).map(l => '<tr><td>' + esc(l.name) + '</td><td class="n">' + l.counts[FR] + pc(l.counts[FR], t.articles) + '<span class="bar1" style="width:' + Math.round(110 * l.counts[FR] / lmax) + 'px"></span></td><td class="n">' + l.podcasts[FR] + '</td></tr>').join('')
     + '</tbody></table>';
   const FLG = c => c.length === 2 && c !== '??' ? [...c].map(ch => String.fromCodePoint(0x1F1E6 + ch.charCodeAt(0) - 65)).join('') : '🌐';
+  (function(){ const ow = ST.origin_weekly || {rows: [], weeks: []}; const mx = Math.max(1, ...ow.rows.flatMap(r => r.w));
+    $('origwk').innerHTML = '<div style="overflow-x:auto"><table class="st"><thead><tr><th>Origin</th><th>Sources</th>' + ow.weeks.map(w => '<th style="font-weight:400;font-size:11px">' + w + '</th>').join('') + '<th>Total</th></tr></thead><tbody>'
+      + ow.rows.map(r => '<tr><td>' + FLG(r.cc) + ' ' + esc(r.cc) + '</td><td class="n">' + r.sources + '</td>' + r.w.map(n => '<td class="n" style="text-align:center;' + (n ? 'background:rgba(124,58,237,' + (0.12 + 0.75 * n / mx).toFixed(2) + ');color:' + (n / mx > 0.5 ? '#fff' : 'inherit') : 'color:#bbb') + '">' + (n || '·') + '</td>').join('') + '<td class="n">' + r.w.reduce((a, b) => a + b, 0) + '</td></tr>').join('') + '</tbody></table></div>'; })();
   const omax = Math.max(1, ...ST.by_origin.map(o => o.counts[FR]));
   $('byorigin').innerHTML = '<table class="st"><thead><tr><th>Origin</th><th>Articles</th><th>of which podcasts</th></tr></thead><tbody>'
     + ST.by_origin.filter(o => o.counts[FR]).map(o => '<tr><td>' + FLG(o.cc) + ' ' + esc(o.cc) + '</td><td class="n">' + o.counts[FR] + pc(o.counts[FR], t.articles) + '<span class="bar1" style="width:' + Math.round(110 * o.counts[FR] / omax) + 'px"></span></td><td class="n">' + o.podcasts[FR] + '</td></tr>').join('')
