@@ -414,7 +414,7 @@ def _gemini(parts, media_low=True, schema=None, max_out=32768, vid=None):
             req = urllib.request.Request(url, data=json.dumps(body).encode(),
                                          headers={"Content-Type": "application/json"})
             try:
-                with urllib.request.urlopen(req, timeout=1800) as r:
+                with urllib.request.urlopen(req, timeout=900) as r:
                     res = json.loads(r.read().decode())
                 break
             except urllib.error.HTTPError as e:
@@ -524,7 +524,7 @@ def _luna(prompt, max_tokens=24000):
                                               "content-type": "application/json"})
         try:
             with LUNA_HTTP:
-                with urllib.request.urlopen(req, timeout=900) as r:
+                with urllib.request.urlopen(req, timeout=1800) as r:
                     res = json.loads(r.read().decode())
         except urllib.error.HTTPError as e:
             last = e.read().decode()[:400]
