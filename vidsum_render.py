@@ -226,10 +226,12 @@ def reel_vid(a):
 
 def reel_media(a):
     """What an article's reels play from: {"vid": youtube id} | {"vid": "", "au": audio file url, "img": cover} (audio reels of a podcast with no video) | None."""
+    if not a.get("reels"):
+        return None
     v = reel_vid(a)
     if v:
         return {"vid": v}
-    if a.get("reels_audio") and a.get("audio") and a.get("reels"):
+    if a.get("reels_audio") and a.get("audio"):
         return {"vid": "", "au": a["audio"], "img": a.get("image") or ""}
     return None
 
