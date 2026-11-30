@@ -780,7 +780,7 @@ def reel_html(a, lang="he", n=4, embed=False):
 _MOM = {"t": 0.0, "rows": []}
 
 
-def moments_feed(limit=40):
+def moments_feed(limit=150):
     """Homepage 'Moments' row: one card per episode that has reels (its first picked clip, played in episode order), newest first.
     Cached 60 s. The page keeps only the slugs the viewer may see (it intersects with the news feed)."""
     if time.time() - _MOM["t"] < 60 and _MOM["rows"]:

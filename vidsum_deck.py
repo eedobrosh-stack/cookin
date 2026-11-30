@@ -261,7 +261,7 @@ VIEWER_CSS = """<style>
 .pvcc{min-height:4.2em;display:flex;justify-content:center;align-items:flex-start;padding:0 6px}
 .pvcc span{color:#fff;font-size:clamp(16px,2.8vw,22px);line-height:1.4;text-align:center;font-weight:600}
 .pvm{padding:0 6px;text-align:center}.pvm span{color:#9a9a9a;font-size:13px}
-.pvp{position:absolute;z-index:3;inset-inline:0;bottom:0;height:3px;background:rgba(255,255,255,.25)}.pvp i{display:block;height:100%;width:0;background:#fff}
+.pvp{direction:ltr;position:absolute;z-index:3;left:0;right:0;bottom:0;height:3px;background:rgba(255,255,255,.25)}.pvp i{display:block;height:100%;width:0;background:#fff}
 .pvi{padding:0 6px}.pvi b{display:block;font-size:clamp(17px,2.8vw,22px);line-height:1.35}
 .pvr{position:absolute;z-index:3;bottom:max(90px,env(safe-area-inset-bottom));inset-inline-end:max(12px,calc(50vw - min(50vw,450px) - 76px));display:flex;flex-direction:column;gap:18px;align-items:center}
 .pvr button{width:52px;height:52px;border-radius:50%;border:0;background:rgba(255,255,255,.16);color:#fff;cursor:pointer;display:flex;align-items:center;justify-content:center}

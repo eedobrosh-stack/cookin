@@ -1761,7 +1761,8 @@ def _news_items_build():
                     **({"tr": {**{l: [nd(e["title"]), nd(e.get("lead") or "")] for l, e in (a.get("trh") or {}).items() if e.get("title")},
                                 **{l: [nd(e["title"]), nd(e.get("lead") or e.get("standfirst") or "")] for l, e in (a.get("tr") or {}).items()}}} if (a.get("tr") or a.get("trh")) else {}),
                     "pf": (pl := vidsum_render.platform_links(a, a.get("kind") == "rss")),
-                    "pfa": {k: ap for k, ap in ((k, vidsum_render._pf_app(k, u)) for k, u in pl.items()) if ap}})
+                    "pfa": {k: ap for k, ap in ((k, vidsum_render._pf_app(k, u)) for k, u in pl.items()) if ap},
+                    **({"rl": pawed_bm.short_id(a["slug"])} if a.get("reels") and a.get("kind") != "rss" and re.fullmatch(r"[\w-]{11}", a.get("vid") or "") else {})})
     return out
 
 
