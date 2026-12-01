@@ -224,7 +224,8 @@ def _summarize(slug):
 
 # ---- reels: clips cut on word-timed unit edges (vidsum_units.py), segmented by claim / argument / example / conclusion ----
 PAD_LEAD = 0.4            # seconds of the previous speaker kept before a clip that follows a speaker change
-PAD_TAIL = 0.5            # seconds kept after the last word (more when the next speaker answers)
+PAD_TAIL = 1.3            # seconds kept after the last word: the caption timing only gives word STARTS, so the last word and its trailing breath were cut off (owner feedback 2026-12-01: ends almost always too soon)
+TAIL_V = 2                # bump to recompute every stored reel end with the current rule
 REEL_MIN, REEL_MAX = 10, 80
 
 
@@ -267,6 +268,42 @@ def _reel_prompt(title, channel, lang_name, units, n, last):
         "Never use the ASCII double quote inside a string value.\n\nUNITS:\n" + "\n".join(lines))
 
 
+def _tail_end(units, b):
+    """Where a reel whose last unit is `b` stops playing: the end of the last word plus a breath, but never into the next sentence (a pause of at least half a second
+    follows every unit that was split on silence, so up to just before the next unit starts is safe)."""
+    e0 = units[b]["e"]
+    nxt = units[b + 1] if b + 1 < len(units) else None
+    if nxt is None:
+        return round(e0 + PAD_TAIL, 2)
+    if nxt.get("turn"):
+        return round(min(e0 + PAD_TAIL + 0.3, max(e0 + PAD_TAIL, nxt["s"] + 0.4)), 2)          # a fraction of the other speaker's answer
+    return round(min(e0 + PAD_TAIL, max(e0 + 0.5, nxt["s"] - 0.05)), 2)
+
+
+def retail_all():
+    """One-off per TAIL_V: recompute the end of every stored unit-cut reel (clip starts and picks stay). -> number of articles changed."""
+    n = 0
+    for ia in va._article_index():
+        if not ia.get("reels") or ia.get("reels_audio") or (ia.get("reels_tv") or 0) >= TAIL_V:
+            continue
+        try:
+            units = _load_units(ukey(ia))
+            if not units:
+                continue
+            with va.LOCK:
+                a = _full_article(ia["slug"])
+                for g in a.get("reels") or []:
+                    u = g.get("u")
+                    if u and 0 <= u[1] < len(units):
+                        g["pe"] = max(_tail_end(units, u[1]), g.get("pe") or 0)
+                a["reels_tv"] = TAIL_V
+                va._write_article(a)
+            n += 1
+        except Exception as ex:
+            va.log(f"reel retail failed {ia.get('slug', '')[:40]}: {va._scrub(str(ex))[:100]}")
+    return n
+
+
 def _clean_reel(r, units):
     try:
         a, b = int(r.get("start_unit")), int(r.get("end_unit"))
@@ -283,12 +320,7 @@ def _clean_reel(r, units):
     ps = s0 - (PAD_LEAD if units[a].get("turn") else 0.25)
     if prev is not None:
         ps = max(ps, prev["s"])
-    if nxt is not None and nxt.get("turn"):
-        pe = min(e0 + 1.0, max(e0 + PAD_TAIL, nxt["s"] + 0.4))   # a fraction of the other speaker's answer
-    else:
-        pe = e0 + PAD_TAIL + 0.1
-        if nxt is not None:
-            pe = min(pe, nxt["s"] + 0.2)
+    pe = _tail_end(units, b)
     kind = str(r.get("kind") or "story")
     sc = float(r.get("score") or 5)
     return {"ps": round(max(ps, 0), 2), "pe": round(pe, 2), "cs": int(s0), "ce": int(e0 + 0.999), "xs": int(s0), "xe": int(e0 + 0.999),
@@ -646,6 +678,10 @@ def audio_once(limit=1):
 
 def _units_loop():
     time.sleep(240)
+    try:
+        va.log(f"reel ends recomputed for {retail_all()} article(s)")
+    except Exception as ex:
+        va.log(f"reel retail error: {va._scrub(str(ex))[:160]}")
     while True:
         try:
             if YT_PROXY:
