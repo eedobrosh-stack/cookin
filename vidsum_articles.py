@@ -2475,10 +2475,30 @@ def watch_rss():
     _save_ch(d)
 
 
+def purge_stale_jobs(days=7):
+    """Drop waiting jobs (not running ones) that a feed watcher queued for an episode released more than `days` days ago. Jobs a person submitted by hand
+    (no source) are never touched. -> number dropped."""
+    cut = time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(time.time() - days * 86400))
+    n = 0
+    with LOCK:
+        jobs = _load_jobs()
+        for vid in list(jobs):
+            j = jobs[vid]
+            pa = (j.get("published_at") or "").replace("T", " ").replace("Z", "")[:19]
+            if j.get("source") and j.get("status") in ("needs_transcript", "queued", "failed", "no_captions") and pa and pa < cut and not j.get("priority"):
+                log(f"vidsum purge: dropped stale queued episode {vid} ({pa[:10]}) {str(j.get('title'))[:60]}")
+                del jobs[vid]
+                n += 1
+        if n:
+            _save_jobs(jobs)
+    return n
+
+
 def _rss_loop():
     time.sleep(120)
     while True:
         try:
+            purge_stale_jobs()
             watch_rss()
         except Exception as e:
             log(f"vidsum rss watcher error: {str(e)[:200]}")
