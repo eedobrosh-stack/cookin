@@ -4109,7 +4109,7 @@ def handle_get(handler, path, qs):
                 log(f"reelcaps failed: {_scrub(str(ex))[:160]}")
         handler._json({"ok": True, "pending": st == "pending", "caps": ({str(k): v for k, v in enumerate(out)} if out else None)})
         return True
-    if path == "/api/vidsum/admin/reel-reviews":             # admin: the human verdicts on reels, {"slug:start_second": {verdict, reasons, note, at}}
+    if path == "/api/vidsum/admin/reel-reviews":             # admin: the human verdicts on reels, {"slug:start_second": {content, cut, captions: "up"|"down"|"", note, at}}
         user = current_user(handler)
         if not (user and user.get("admin")):
             handler._json({"error": "forbidden"}, 403)
@@ -4474,13 +4474,14 @@ def handle_post(handler, path, req):
         if not sl or "/" in sl or ".." in sl:
             handler._json({"error": "bad request"}, 400)
             return True
-        verdict = str(req.get("verdict") or "")
         key = f"{sl}:{st}"
+        row = {d: (str(req.get(d) or "") if str(req.get(d) or "") in ("up", "down") else "") for d in ("content", "cut", "captions")}
+        row["note"] = str(req.get("note") or "")[:400]
         with LOCK:
             rv = _load_reel_reviews()
-            if verdict in ("up", "down"):
-                rv[key] = {"verdict": verdict, "reasons": [str(r)[:30] for r in (req.get("reasons") or [])][:8], "note": str(req.get("note") or "")[:400],
-                           "at": time.strftime("%Y-%m-%d %H:%M:%S")}
+            if any(row[d] for d in ("content", "cut", "captions")) or row["note"]:
+                row["at"] = time.strftime("%Y-%m-%d %H:%M:%S")
+                rv[key] = row
             else:
                 rv.pop(key, None)
             tmp = REEL_REVIEWS_PATH + ".tmp"
