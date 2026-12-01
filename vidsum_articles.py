@@ -550,6 +550,8 @@ def _luna(prompt, max_tokens=24000):
                     res.get("stop_reason"))
         except ValueError as e:                      # malformed JSON (often an unescaped quote in Hebrew): ask again
             last = str(e)[:200]
+            if res.get("stop_reason") == "max_tokens":          # the model's reasoning ate the whole budget (blocks thinking + empty text): ask again with a bigger one
+                body["max_tokens"] = min(64000, int(body["max_tokens"] * 1.7))
             log(f"vidsum luna bad JSON (attempt {attempt + 1}): {last}")
     raise RuntimeError("luna kept returning invalid JSON: " + str(last))
 
