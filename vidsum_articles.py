@@ -3722,6 +3722,22 @@ def handle_get(handler, path, qs):
         else:
             handler._json(err_status())
         return True
+    if path in ("/vidsum/tweets", "/vidsum/tweets/"):
+        user = current_user(handler)
+        if not (user and user.get("admin")):
+            handler._json({"error": "not found"}, 404)
+        else:
+            _serve(handler, os.path.join(_ASSETS, "vidsum_tweets.html"))
+        return True
+    if path == "/api/vidsum/admin/tweet-match":
+        user = current_user(handler)
+        if not (user and user.get("admin")):
+            handler._json({"error": "forbidden"}, 403)
+            return True
+        import vidsum_tweets
+        j = vidsum_tweets.JOBS.get((qs.get("id") or [""])[0])
+        handler._json({"ok": bool(j), **(j or {})})
+        return True
     if path in ("/vidsum/stats", "/vidsum/stats/"):
         _serve(handler, STATS_PAGE)
         return True
@@ -4460,6 +4476,16 @@ def _load_reel_reviews():
 
 def handle_post(handler, path, req):
     _set_geo_ctx(handler)
+    if path == "/api/vidsum/admin/tweet-match":              # admin: start a tweet -> reel matching job (suggest only, nothing is posted)
+        user = current_user(handler)
+        if not (user and user.get("admin")):
+            handler._json({"error": "forbidden"}, 403)
+            return True
+        import vidsum_tweets
+        ents = [{"url": str(e.get("url") or "")[:300], "text": str(e.get("text") or "")[:1500]} for e in (req.get("entries") or [])[:20] if isinstance(e, dict)]
+        ents = [e for e in ents if e["url"] or e["text"]]
+        handler._json({"ok": True, "id": vidsum_tweets.start(ents)} if ents else {"error": "nothing to match"}, 200 if ents else 400)
+        return True
     if path == "/api/vidsum/admin/reel-review":              # admin: save (or clear) the human verdict on one reel
         user = current_user(handler)
         if not (user and user.get("admin")):

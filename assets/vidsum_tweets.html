@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tweet matches | Pawed</title>
+<style>
+:root{--red:#e3222b;--ink:#171717;--muted:#6c6c6c;--line:#e5e5e5;--soft:#f4f4f4}
+*{box-sizing:border-box}body{margin:0;font-family:Arial,"Noto Sans Hebrew",sans-serif;color:var(--ink);background:#fff}
+main{max-width:860px;margin:auto;padding:24px 20px 60px}h1{margin:0 0 4px;font-size:24px}.sub{color:var(--muted);font-size:14px;margin-bottom:16px}
+textarea{width:100%;min-height:140px;padding:10px;border:1px solid var(--line);border-radius:8px;font:14px/1.4 Arial,sans-serif}
+button{margin-top:10px;background:var(--red);color:#fff;border:0;border-radius:8px;padding:10px 18px;font-size:15px;cursor:pointer}button:disabled{opacity:.5}
+.card{border:1px solid var(--line);border-radius:10px;padding:14px;margin-top:16px}.tw{background:var(--soft);border-radius:8px;padding:10px;white-space:pre-wrap;unicode-bidi:plaintext}
+.gist{color:var(--muted);font-size:13px;margin:6px 0}.m{border-top:1px solid var(--line);margin-top:12px;padding-top:10px}
+.sc{display:inline-block;background:var(--ink);color:#fff;border-radius:6px;padding:1px 8px;font-size:13px;margin-inline-end:6px}.sc.hi{background:#1a8f3c}
+.reply{background:#fffbe6;border:1px solid #f0e3a0;border-radius:8px;padding:8px;margin:8px 0;unicode-bidi:plaintext;white-space:pre-wrap}
+.row{display:flex;gap:8px;flex-wrap:wrap}.row button{margin:0;padding:6px 12px;font-size:13px;background:#333}.err{color:var(--red)}a{color:#0a58ca}
+</style></head><body><main>
+<h1>Tweet matches</h1>
+<div class="sub">Paste tweet links or text, separate tweets with a line of <b>---</b>. If X will not show a tweet's text, put the text under its link. Nothing is posted; replies are drafts.</div>
+<textarea id="in" placeholder="https://x.com/user/status/123...&#10;---&#10;or just paste the tweet text"></textarea><br>
+<button id="go">Find matching reels</button> <span id="st" class="sub"></span>
+<div id="out"></div>
+<script>
+const $=s=>document.querySelector(s);const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+function parse(t){return t.split(/^\s*---\s*$/m).map(b=>{b=b.trim();const m=b.match(/https?:\/\/(?:www\.)?(?:x|twitter)\.com\/\S+/);return {url:m?m[0]:'',text:m?b.replace(m[0],'').trim():b}}).filter(e=>e.url||e.text)}
+function render(rows){$('#out').innerHTML=rows.map(r=>`<div class="card"><div class="tw">${esc(r.text||r.url)}</div>${r.author?`<div class="gist">${esc(r.author)} ${r.url?`· <a href="${esc(r.url)}" target="_blank">open tweet</a>`:''}</div>`:''}
+${r.gist?`<div class="gist">${esc(r.gist)}</div>`:''}${r.error?`<div class="err">${esc(r.error)}</div>`:''}
+${(r.matches||[]).map(m=>`<div class="m"><span class="sc ${m.score>=4?'hi':''}">${esc(m.score)}/5</span><b>${esc(m.title)}</b> <span class="gist">${esc(m.episode)}</span><div class="gist">${esc(m.why)}</div>
+<div class="reply">${esc(m.reply)} ${esc(m.url)}</div><div class="row"><button onclick="navigator.clipboard.writeText(this.dataset.t)" data-t="${esc(m.reply+' '+m.url)}">Copy reply</button><a href="${esc(m.url)}" target="_blank">Open reel</a></div></div>`).join('')}
+${!r.error&&!(r.matches||[]).length?'<div class="gist">No reel is relevant enough.</div>':''}</div>`).join('')}
+$('#go').onclick=async()=>{const entries=parse($('#in').value);if(!entries.length)return;$('#go').disabled=true;$('#out').innerHTML='';
+const r=await fetch('/api/vidsum/admin/tweet-match',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({entries})}).then(r=>r.json());
+if(!r.id){$('#st').textContent=r.error||'failed';$('#go').disabled=false;return}
+for(;;){await new Promise(z=>setTimeout(z,3000));const j=await fetch('/api/vidsum/admin/tweet-match?id='+r.id).then(r=>r.json());
+$('#st').textContent=`${j.rows.length}/${j.total} done`;render(j.rows);if(j.done)break}$('#go').disabled=false}
+</script></main></body></html>
