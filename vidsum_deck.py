@@ -276,6 +276,10 @@ VIEWER_CSS = """<style>
 .pvm{padding:0 6px;text-align:center}.pvm span{color:#9a9a9a;font-size:13px}
 .pvp{direction:ltr;position:absolute;z-index:3;left:0;right:0;bottom:0;height:3px;background:rgba(255,255,255,.25)}.pvp i{display:block;height:100%;width:0;background:#fff}
 .pvi{padding:0 6px}.pvi b{display:block;font-size:clamp(17px,2.8vw,22px);line-height:1.35}
+.pvrv{position:absolute;z-index:4;top:max(14px,env(safe-area-inset-top));inset-inline-start:max(12px,calc(50vw - min(50vw,450px) - 76px));display:none;flex-direction:column;gap:8px;align-items:flex-start;font-size:13px}
+.pvrv.on{display:flex}.pvrv .rb{display:flex;gap:8px}.pvrv button{border:0;border-radius:999px;background:rgba(255,255,255,.18);color:#fff;padding:7px 12px;font:inherit;cursor:pointer}
+.pvrv button.sel{background:#fff;color:#111;font-weight:700}.pvrv .rc{display:none;flex-wrap:wrap;gap:6px;max-width:240px;background:rgba(0,0,0,.72);padding:10px;border-radius:12px}.pvrv .rc.on{display:flex}
+.pvrv .rc input{width:100%;border-radius:8px;border:0;padding:6px 8px;font:inherit}.pvrv small{opacity:.8}
 .pvr{position:absolute;z-index:3;bottom:max(90px,env(safe-area-inset-bottom));inset-inline-end:max(12px,calc(50vw - min(50vw,450px) - 76px));display:flex;flex-direction:column;gap:18px;align-items:center}
 .pvr button{width:52px;height:52px;border-radius:50%;border:0;background:rgba(255,255,255,.16);color:#fff;cursor:pointer;display:flex;align-items:center;justify-content:center}
 .pvr button svg{width:26px;height:26px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
@@ -293,14 +297,25 @@ try{liked=JSON.parse(localStorage.getItem("pawed_likes")||"{}")}catch(e){}
 function build(){strs();el=document.createElement("div");el.className="pvw";el.id="pvw";el.setAttribute("role","dialog");el.setAttribute("aria-modal","true");
  el.innerHTML='<button class="pvx" id="pvx" type="button" aria-label="'+S.close+'">\u2715</button><div class="pvs" id="pvs"><div class="pvi" dir="auto"><b id="pvt"></b></div><div class="pvb" id="pvb"><div class="pvimg" id="pvimg"></div><div id="pvpl"></div><div class="pvtap" id="pvtap"><i></i></div><div class="pvp"><i id="pvbar"></i></div></div><div class="pvcc" dir="auto"><span id="pvcc"></span></div><div class="pvm" dir="auto"><span id="pvm"></span></div></div>'
  +'<div class="pvr"><button id="pvl" type="button" aria-label="'+S.like+'"><svg viewBox="0 0 24 24"><path d="M7 11v9H4a1 1 0 01-1-1v-7a1 1 0 011-1h3zM7 11l4-8a2.2 2.2 0 012.2 2.6L12.6 9H19a2 2 0 012 2.3l-1.3 7A2 2 0 0117.7 20H7"/></svg></button>'
- +'<button id="pvsh" type="button" aria-label="'+S.share+'"><svg viewBox="0 0 24 24"><path d="M14 4l7 7-7 7v-4c-6 0-10 1-12 5 1-7 5-11 12-12V4z"/></svg></button></div><div class="pvt" id="pvtoast">'+S.copied+'</div>';
- document.body.appendChild(el);
+ +'<button id="pvsh" type="button" aria-label="'+S.share+'"><svg viewBox="0 0 24 24"><path d="M14 4l7 7-7 7v-4c-6 0-10 1-12 5 1-7 5-11 12-12V4z"/></svg></button></div><div class="pvt" id="pvtoast">'+S.copied+'</div>'
+ +'<div class="pvrv" id="pvrv"><div class="rb"><button type="button" id="pvup">\ud83d\udc4d</button><button type="button" id="pvdn">\ud83d\udc4e</button></div><div class="rc" id="pvrc"></div><small id="pvrs"></small></div>';
+ document.body.appendChild(el);adminInit();
  $("pvx").onclick=function(){close()};$("pvl").onclick=toggleLike;$("pvsh").onclick=shareIt;$("pvtap").onclick=function(){var q=Q[idx];if(q&&q.au){if(A){if(A.paused){var pr=A.play();if(pr&&pr.catch)pr.catch(function(){})}else A.pause()}return}if(!P||!ready)return;try{P.getPlayerState()===1?P.pauseVideo():P.playVideo()}catch(e){}};
  el.addEventListener("wheel",function(e){e.preventDefault();if(lock)return;if(Math.abs(e.deltaY)>18){go(e.deltaY>0?1:-1)}},{passive:false});
  var y0=null;el.addEventListener("touchstart",function(e){y0=e.touches[0].clientY},{passive:true});
  el.addEventListener("touchend",function(e){if(y0===null)return;var dy=e.changedTouches[0].clientY-y0;y0=null;if(Math.abs(dy)>50)go(dy<0?1:-1)},{passive:true});
 }
 function lk(it){return it.slug+":"+it.ci}
+var RV={},ADM=0,RSN=["Off-topic","Bad start","Bad end","Captions missing","Captions wrong","Wrong timing","Too short","Ad or filler"],cur=null;
+function rk(it){return it.slug+":"+Math.round(it.s)}
+function adminInit(){fetch("/api/vidsum/me").then(function(r){return r.json()}).then(function(j){if(!j||!j.admin)return;ADM=1;$("pvrv").className="pvrv on";return fetch("/api/vidsum/admin/reel-reviews").then(function(r){return r.json()}).then(function(x){RV=x.reviews||{};adminShow()})}).catch(function(){});
+ $("pvup").onclick=function(){cur={verdict:"up",reasons:[],note:""};sendRV()};
+ $("pvdn").onclick=function(){var it=Q[idx];if(!it)return;var old=RV[rk(it)];cur={verdict:"down",reasons:(old&&old.reasons)||[],note:(old&&old.note)||""};drawRC()}}
+function drawRC(){var b=$("pvrc");b.className="rc on";b.innerHTML="";RSN.forEach(function(r){var x=document.createElement("button");x.type="button";x.textContent=r;x.className=cur.reasons.indexOf(r)>=0?"sel":"";x.onclick=function(){var i=cur.reasons.indexOf(r);if(i>=0)cur.reasons.splice(i,1);else cur.reasons.push(r);x.className=i>=0?"":"sel"};b.appendChild(x)});
+ var n=document.createElement("input");n.placeholder="note (optional)";n.value=cur.note;n.oninput=function(){cur.note=n.value};n.onkeydown=function(e){e.stopPropagation()};b.appendChild(n);var s=document.createElement("button");s.type="button";s.textContent="Send";s.className="sel";s.onclick=sendRV;b.appendChild(s)}
+function sendRV(){var it=Q[idx];if(!it||!cur)return;var k=rk(it);RV[k]={verdict:cur.verdict,reasons:cur.reasons,note:cur.note};adminShow();$("pvrc").className="rc";
+ fetch("/api/vidsum/admin/reel-review",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({slug:it.slug,s:it.s,verdict:cur.verdict,reasons:cur.reasons,note:cur.note})}).catch(function(){});cur=null}
+function adminShow(){if(!ADM)return;var it=Q[idx];if(!it)return;var v=RV[rk(it)];$("pvup").className=v&&v.verdict==="up"?"sel":"";$("pvdn").className=v&&v.verdict==="down"?"sel":"";$("pvrc").className="rc";cur=null;$("pvrs").textContent=v?(v.verdict==="down"&&v.reasons&&v.reasons.length?v.reasons.join(", "):"saved"):""}
 function item(ci){var c=D.clips[ci];return{slug:D.slug,sid:D.sid,vid:D.vid,au:D.au||"",img:D.img||"",ci:ci,s:c.s,e:c.e,t:c.t,channel:D.channel,ep:D.title}}
 function more(){if(fetching||noMore)return;fetching=1;fetch("/api/vidsum/reelfeed?from="+encodeURIComponent(D.slug)+"&seen="+encodeURIComponent(seen.slice(-40).join(","))+"&lang="+encodeURIComponent(L)).then(function(r){return r.json()}).then(function(j){
  var its=(j&&j.items)||[];its.forEach(function(it){Q.push(it);if(seen.indexOf(it.slug)<0)seen.push(it.slug)});if(!its.length)noMore=1;fetching=0;if(want){want=0;go(1)}}).catch(function(){fetching=0;noMore=1})}
@@ -320,7 +335,7 @@ function play(){var it=Q[idx];if(!it)return;var st=it.at!=null?it.at:it.s;it.at=
 function caps(it){if(CAP[it.slug]!==undefined)return;CAP[it.slug]=null;var n=0;(function g(){fetch("/api/vidsum/reelcaps?slug="+encodeURIComponent(it.slug)+"&lang="+encodeURIComponent(L)).then(function(r){return r.json()}).then(function(j){if(j&&j.caps)CAP[it.slug]=j.caps;if(j&&j.pending&&n++<40)setTimeout(g,4000);else if(!(j&&j.caps))delete CAP[it.slug]}).catch(function(){delete CAP[it.slug]})})()}
 function show(dir){var it=Q[idx];$("pvt").textContent=it.t;$("pvm").textContent=(it.channel||"")+(it.channel&&it.ep?" · ":"")+(it.ep||"");$("pvcc").textContent="";
  $("pvl").className=liked[lk(it)]?"on":"";var s=$("pvs");s.className="pvs";if(dir){void s.offsetWidth;s.className="pvs "+(dir>0?"up":"dn")}
- caps(it);play();if(idx>=Q.length-3)more()}
+ adminShow();caps(it);play();if(idx>=Q.length-3)more()}
 function go(d){if(!open)return;var ni=idx+d;if(ni<0)return;if(ni>=Q.length){if(!noMore){want=1;more()}return}lock=1;setTimeout(function(){lock=0},650);idx=ni;show(d)}
 function toggleLike(){var it=Q[idx];if(!it)return;if(liked[lk(it)])delete liked[lk(it)];else liked[lk(it)]=1;try{localStorage.setItem("pawed_likes",JSON.stringify(liked))}catch(e){}$("pvl").className=liked[lk(it)]?"on":""}
 function shareIt(){var it=Q[idx];if(!it)return;var u=it.sid?("https://pawed.io/r/"+it.sid+"/"+(it.ci+1)+(L!=="he"?"?lang="+encodeURIComponent(L):"")):("https://pawed.io/reel/"+encodeURIComponent(it.slug)+"?r="+(it.ci+1));

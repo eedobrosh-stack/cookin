@@ -717,7 +717,7 @@ function reelify(root){
 function momData(m){ const a = DATA.items.find(x=>x.slug===m.slug)||{};
   return {slug:m.slug, sid:m.sid, vid:m.vid, lang:LANG, channel:a.channel||'', title:(EN?(a.title_en||a.title):a.title)||'', clips:(m.clips||[]).map(c=>({s:c.s,e:c.e,t:EN?(c.te||c.t):c.t}))}; }
 function momOpen(m,el,ci0){ const p = momPos(el); momStop(); const go=()=>window.pawedViewerOpen(momData(m), p?p.ci:(ci0||0), p?p.t:null);
-  if(window.pawedViewerOpen) return go(); const sc=document.createElement('script'); sc.src='/vidsum/reelviewer.js?v=8'; sc.onload=go; document.head.appendChild(sc); }
+  if(window.pawedViewerOpen) return go(); const sc=document.createElement('script'); sc.src='/vidsum/reelviewer.js?v=9'; sc.onload=go; document.head.appendChild(sc); }
 function momCard(m){
   const ttl = EN ? (m.te||m.t) : m.t, a = DATA.items.find(x=>x.slug===m.slug)||{};
   return '<div class="mo" data-slug="'+esc(m.slug)+'"><div class="mo-v" role="button" tabindex="0" aria-label="'+esc(ttl)+'" style="background-image:'+bg(m.vid)+'"><span class="mo-p">▶</span>'

@@ -1007,7 +1007,7 @@ def article_player_html(a, lang="he", r=0):
                         "clips": [{"s": a["reels"][i].get("ps", a["reels"][i]["cs"]), "e": a["reels"][i].get("pe", a["reels"][i]["ce"] + 2), "t": ms[k]["t"]} for k, i in enumerate(picks)]},
                        ensure_ascii=False).replace("</", "<\\/")
     auto = '<script>(function(){var m=location.search.match(/[?&]r=(\\d+)/)||location.pathname.match(/^\\/r\\/[0-9a-z]{8}\\/(\\d+)/);if(m&&window.pawedOpenReel)setTimeout(function(){window.pawedOpenReel(Math.max(0,(+m[1]||1)-1))},400)})();</script>'
-    blk = (f'<script>window.PAWED_R={rdata};</script><script src="/vidsum/reelviewer.js?v=8"></script>' + auto) + (f'<section id="pawed-moments" style="margin:0 0 26px"><h4 style="margin:0 0 8px;font-size:14px;color:#6d3fc9">{H.escape(head)}</h4>'
+    blk = (f'<script>window.PAWED_R={rdata};</script><script src="/vidsum/reelviewer.js?v=9"></script>' + auto) + (f'<section id="pawed-moments" style="margin:0 0 26px"><h4 style="margin:0 0 8px;font-size:14px;color:#6d3fc9">{H.escape(head)}</h4>'
            f'<iframe id="pawed-mo-f" src="{H.escape(u)}" title="{H.escape(head)}" allow="autoplay; encrypted-media; fullscreen" '
            'style="width:100%;height:420px;border:0;display:block"></iframe>'
            '<script>(function(){var f=document.getElementById("pawed-mo-f");addEventListener("message",function(m){if(m.source!==f.contentWindow||!m.data)return;'

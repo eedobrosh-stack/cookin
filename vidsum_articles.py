@@ -4109,6 +4109,15 @@ def handle_get(handler, path, qs):
                 log(f"reelcaps failed: {_scrub(str(ex))[:160]}")
         handler._json({"ok": True, "pending": st == "pending", "caps": ({str(k): v for k, v in enumerate(out)} if out else None)})
         return True
+    if path == "/api/vidsum/admin/reel-reviews":             # admin: the human verdicts on reels, {"slug:start_second": {verdict, reasons, note, at}}
+        user = current_user(handler)
+        if not (user and user.get("admin")):
+            handler._json({"error": "forbidden"}, 403)
+            return True
+        sl = (qs.get("slug") or [""])[0]
+        rv = _load_reel_reviews()
+        handler._json({"ok": True, "reviews": {k: v for k, v in rv.items() if not sl or k.startswith(sl + ":")}})
+        return True
     if path == "/api/vidsum/admin/reel-audit":              # admin: everything a reviewer needs to judge one episode's reels (content, cut edges, captions per language)
         user = current_user(handler)
         if not (user and user.get("admin")):
@@ -4438,8 +4447,48 @@ def _geo_post(handler, path, req):
     return True
 
 
+REEL_REVIEWS_PATH = os.path.join(multiuser.DATA_DIR, "reel_reviews.json")
+
+
+def _load_reel_reviews():
+    try:
+        with open(REEL_REVIEWS_PATH, encoding="utf-8") as f:
+            return json.load(f)
+    except Exception:
+        return {}
+
+
 def handle_post(handler, path, req):
     _set_geo_ctx(handler)
+    if path == "/api/vidsum/admin/reel-review":              # admin: save (or clear) the human verdict on one reel
+        user = current_user(handler)
+        if not (user and user.get("admin")):
+            handler._json({"error": "forbidden"}, 403)
+            return True
+        sl = str(req.get("slug") or "")
+        try:
+            st = int(round(float(req.get("s"))))
+        except (TypeError, ValueError):
+            handler._json({"error": "bad request"}, 400)
+            return True
+        if not sl or "/" in sl or ".." in sl:
+            handler._json({"error": "bad request"}, 400)
+            return True
+        verdict = str(req.get("verdict") or "")
+        key = f"{sl}:{st}"
+        with LOCK:
+            rv = _load_reel_reviews()
+            if verdict in ("up", "down"):
+                rv[key] = {"verdict": verdict, "reasons": [str(r)[:30] for r in (req.get("reasons") or [])][:8], "note": str(req.get("note") or "")[:400],
+                           "at": time.strftime("%Y-%m-%d %H:%M:%S")}
+            else:
+                rv.pop(key, None)
+            tmp = REEL_REVIEWS_PATH + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump(rv, f, ensure_ascii=False, indent=1)
+            os.replace(tmp, REEL_REVIEWS_PATH)
+        handler._json({"ok": True, "key": key, "total": len(rv)})
+        return True
     if path.startswith("/api/vidsum/admin/geo/") and _geo_post(handler, path, req):
         return True
     if path.startswith("/api/vidsum/relay/") or path == "/api/vidsum/bulk":
