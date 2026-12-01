@@ -306,7 +306,8 @@ function build(){strs();el=document.createElement("div");el.className="pvw";el.i
  el.addEventListener("touchend",function(e){if(y0===null)return;var dy=e.changedTouches[0].clientY-y0;y0=null;if(Math.abs(dy)>50)go(dy<0?1:-1)},{passive:true});
 }
 function lk(it){return it.slug+":"+it.ci}
-var RV={},ADM=0,nt=0;
+var RV={},ADM=0,nt=0,at=0;
+function auto(){if(!ADM){go(1);return}var i=idx;clearTimeout(at);at=setTimeout(function(){if(open&&idx===i)go(1)},2000)}
 function rk(it){return it.slug+":"+Math.round(it.s)}
 function adminInit(){fetch("/api/vidsum/me").then(function(r){return r.json()}).then(function(j){if(!j||!j.admin)return;ADM=1;$("pvrv").className="pvrv on";return fetch("/api/vidsum/admin/reel-reviews").then(function(r){return r.json()}).then(function(x){RV=x.reviews||{};adminShow()})}).catch(function(){});
  var bs=$("pvrv").querySelectorAll("button");for(var i=0;i<bs.length;i++)(function(b){b.onclick=function(){var it=Q[idx];if(!it)return;var r=RV[rk(it)]=RV[rk(it)]||{};r[b.dataset.d]=r[b.dataset.d]===b.dataset.v?"":b.dataset.v;sendRV(it);adminShow()}})(bs[i]);
@@ -328,7 +329,7 @@ function play(){var it=Q[idx];if(!it)return;var st=it.at!=null?it.at:it.s;it.at=
  if(P&&ready){P.loadVideoById({videoId:it.vid,startSeconds:st,endSeconds:it.e});setTimeout(quiet,1200);return}
  if(P)return;
  P=new YT.Player("pvpl",{host:"https://www.youtube-nocookie.com",videoId:it.vid,playerVars:{start:Math.floor(st),end:Math.ceil(it.e),autoplay:1,rel:0,playsinline:1,modestbranding:1,controls:0,disablekb:1,iv_load_policy:3},
-  events:{onReady:function(){ready=1;try{P.unloadModule("captions");P.unloadModule("cc")}catch(e){}var c=Q[idx];if(c)P.loadVideoById({videoId:c.vid,startSeconds:st,endSeconds:c.e})},onStateChange:function(e){if(e.data===1||e.data===3){quiet()}$("pvtap").className="pvtap"+(e.data===2||e.data===-1||e.data===5?" paused":"");if(e.data===0)go(1)},onAutoplayBlocked:function(){$("pvtap").className="pvtap paused"}}})}
+  events:{onReady:function(){ready=1;try{P.unloadModule("captions");P.unloadModule("cc")}catch(e){}var c=Q[idx];if(c)P.loadVideoById({videoId:c.vid,startSeconds:st,endSeconds:c.e})},onStateChange:function(e){if(e.data===1||e.data===3){quiet()}$("pvtap").className="pvtap"+(e.data===2||e.data===-1||e.data===5?" paused":"");if(e.data===0)auto()},onAutoplayBlocked:function(){$("pvtap").className="pvtap paused"}}})}
 function caps(it){if(CAP[it.slug]!==undefined)return;CAP[it.slug]=null;var n=0;(function g(){fetch("/api/vidsum/reelcaps?slug="+encodeURIComponent(it.slug)+"&lang="+encodeURIComponent(L)).then(function(r){return r.json()}).then(function(j){if(j&&j.caps)CAP[it.slug]=j.caps;if(j&&j.pending&&n++<40)setTimeout(g,4000);else if(!(j&&j.caps))delete CAP[it.slug]}).catch(function(){delete CAP[it.slug]})})()}
 function show(dir){var it=Q[idx];$("pvt").textContent=it.t;$("pvm").textContent=(it.channel||"")+(it.channel&&it.ep?" · ":"")+(it.ep||"");$("pvcc").textContent="";
  $("pvl").className=liked[lk(it)]?"on":"";var s=$("pvs");s.className="pvs";if(dir){void s.offsetWidth;s.className="pvs "+(dir>0?"up":"dn")}
@@ -346,7 +347,7 @@ function openV(d,ci,at){if(open||!d)return;D=d;L=D.lang||"he";strs();if(!el)buil
 function close(fromPop){if(!open)return;open=0;if(A){try{A.pause()}catch(e){}}if(P&&ready){try{P.stopVideo()}catch(e){}}el.className="pvw";document.documentElement.style.overflow="";removeEventListener("keydown",onKey);
  if(pushed&&!fromPop){pushed=0;try{history.back()}catch(e){}}else pushed=0}
 addEventListener("popstate",function(){if(open)close(true)});
-setInterval(function(){if(!open)return;var it=Q[idx];if(!it)return;var t;if(it.au){if(!A)return;t=A.currentTime;if(t>=it.e&&!A.paused){A.pause();go(1)}}else{if(!P||!ready)return;try{t=P.getCurrentTime()}catch(e){return}}
+setInterval(function(){if(!open)return;var it=Q[idx];if(!it)return;var t;if(it.au){if(!A)return;t=A.currentTime;if(t>=it.e&&!A.paused){A.pause();auto()}}else{if(!P||!ready)return;try{t=P.getCurrentTime()}catch(e){return}}
  var d=it.e-it.s;$("pvbar").style.width=Math.max(0,Math.min(100,(t-it.s)/d*100))+"%";var c=CAP[it.slug],ls=c&&c[it.ci]||[],tx="";for(var k=0;k<ls.length;k++){if(t>=ls[k].s-0.1&&t<ls[k].e+0.25){tx=ls[k].t;break}}$("pvcc").textContent=tx},200);
 window.pawedViewerOpen=openV;window.pawedOpenReel=function(ci,at){openV(window.PAWED_R,ci,at)};
 })();"""
