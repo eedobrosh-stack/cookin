@@ -726,7 +726,7 @@ function momCard(m){
 }
 function momFill(){
   const host = document.getElementById('moments'); if(!host || !MOM) return;
-  const list = MOM.filter(m=>MOM_HAVE.has(m.slug) && m.vid).slice(0,40);
+  const list = [...MOM.filter(m=>MOM_HAVE.has(m.slug) && m.vid), ...MOM.filter(m=>!MOM_HAVE.has(m.slug) && m.vid)].slice(0,40);   // this page's episodes first, then any other episode with reels: the row is always as full as it can be
   if(!list.length){ host.remove(); return; }
   MOMV = list;
   host.innerHTML = '<div class="mo-bar"><b>'+(EN?'Moments':'רגעים')+'</b>'+(MOM_TOUCH?'':(MOM_GESTURE?'':'<small id="mohint" style="margin-inline-start:auto;margin-inline-end:10px;font-size:12px;opacity:.9">'+(EN?'🔇 Click anywhere on the page for sound':'🔇 לחצו בכל מקום בדף להפעלת סאונד')+'</small>')+'<button type="button" id="mosnd" aria-pressed="'+MOM_SOUND+'">'+(MOM_SOUND?'🔊':'🔇')+'</button>')+'</div><div class="mo-rail">'+list.map(momCard).join('')+'</div>';
