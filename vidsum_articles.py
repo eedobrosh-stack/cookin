@@ -4109,6 +4109,56 @@ def handle_get(handler, path, qs):
                 log(f"reelcaps failed: {_scrub(str(ex))[:160]}")
         handler._json({"ok": True, "pending": st == "pending", "caps": ({str(k): v for k, v in enumerate(out)} if out else None)})
         return True
+    if path == "/api/vidsum/admin/reel-audit":              # admin: everything a reviewer needs to judge one episode's reels (content, cut edges, captions per language)
+        user = current_user(handler)
+        if not (user and user.get("admin")):
+            handler._json({"error": "forbidden"}, 403)
+            return True
+        import vidsum_deck, vidsum_gems
+        sl = (qs.get("slug") or [""])[0]
+        if not sl or "/" in sl or ".." in sl:
+            handler._json({"error": "bad slug"}, 400)
+            return True
+        try:
+            with open(os.path.join(ART_DIR, sl + ".json"), encoding="utf-8") as f:
+                a = json.load(f)
+        except Exception:
+            handler._json({"error": "not found"}, 404)
+            return True
+        units = vidsum_gems._load_units(vidsum_gems.ukey(a)) or []
+        src, picks = vidsum_gems.reel_picks(a, 4)
+        rl = a.get("reels") or []
+        out = []
+        for i in picks if src == "reels" else []:
+            g = rl[i]
+            ua, ub = g["u"]
+            ut = lambda lo, hi: " ".join(u["t"] for u in units[max(0, lo):hi + 1])
+            last = (units[min(ub, len(units) - 1)]["t"] if units else "").rstrip()
+            out.append({"idx": i, "start": g.get("ps"), "end": g.get("pe"), "seconds": round((g.get("pe") or 0) - (g.get("ps") or 0), 1), "rank": g.get("rk"),
+                        "title": g.get("t"), "title_en": g.get("te"), "summary": g.get("sum"),
+                        "text": ut(ua, ub), "before": ut(ua - 3, ua - 1), "after": ut(ub + 1, ub + 3),
+                        "first_unit_turn": bool(units[ua].get("turn")) if units and ua < len(units) else None,
+                        "ends_with_terminal_punct": last[-1:] in ".?!…\"'" if last else None,
+                        "starts_lowercase": (units[ua]["t"][:1].islower() if units and ua < len(units) else None)})
+        caps, langs = {}, ["he", "en"]
+        try:
+            for fn in os.listdir(TR_DIR):
+                m = re.fullmatch(re.escape(vidsum_gems.ukey(a)) + r"\.caps\.([\w-]+)\.json", fn)
+                if m and m.group(1) not in langs:
+                    langs.append(m.group(1))
+        except OSError:
+            pass
+        for lg in langs:
+            try:
+                c, st = vidsum_deck.reel_caps(a, lg)
+            except Exception as ex:
+                c, st = None, "error: " + str(ex)[:80]
+            caps[lg] = {"status": st, "clips": len(c or []), "lines": sum(len(x) for x in (c or [])), "empty_clips": sum(1 for x in (c or []) if not x),
+                        "sample": (c[0][:2] if c and c[0] else None)}
+        handler._json({"ok": True, "slug": a["slug"], "title": a.get("title"), "channel": a.get("channel"), "kind": a.get("kind"), "lang": a.get("lang"),
+                       "created": a.get("created"), "subtitle": a.get("subtitle"), "key_points": (a.get("key_points") or [])[:8], "units": len(units),
+                       "source": src, "reels": out, "captions": caps})
+        return True
     if path == "/api/vidsum/moments":
         import vidsum_gems
         handler._json({"ok": True, "moments": vidsum_gems.moments_feed()})
