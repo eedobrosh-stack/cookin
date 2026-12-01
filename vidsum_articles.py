@@ -2340,8 +2340,8 @@ def watch_once():
             vid, pub = vm.group(1), pm.group(1)
             if vid in seen:
                 continue
-            if pub[:19].replace("T", " ") < ch["added"][:19] and not ch.get("backfill"):
-                seen.add(vid)                                # older than the subscription: ignore
+            if (pub[:19].replace("T", " ") < ch["added"][:19] and not ch.get("backfill")) or pub[:19].replace("T", " ") < time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(time.time() - 7 * 86400)):
+                seen.add(vid)                                # older than the subscription, or older than 7 days: ignore
                 continue
             if used >= WATCH_DAILY_CAP:
                 break
@@ -2442,7 +2442,8 @@ def watch_rss():
             if eid in seen:
                 continue
             pub = (it["published_at"] or "").replace("T", " ").replace("Z", "")
-            if (pub and pub < ch["added"][:19] and not ch.get("backfill")) or (it["duration"] or 999) < 150:
+            if (pub and pub < ch["added"][:19] and not ch.get("backfill")) or (it["duration"] or 999) < 150 \
+                    or (pub and pub[:19] < time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(time.time() - 7 * 86400))):       # nothing older than 7 days, backfill or not
                 seen.add(eid)
                 continue
             todo.append((pub, eid, it))
