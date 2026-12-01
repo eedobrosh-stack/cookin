@@ -30,6 +30,15 @@ def _lines_for(a, units):
     return out
 
 
+def _cached(a, lang, sig):
+    try:
+        with open(os.path.join(va.TR_DIR, f"{vg.ukey(a)}.caps.{lang}.json"), encoding="utf-8") as f:
+            d = json.load(f)
+        return d["clips"] if d.get("sig") == sig else None
+    except Exception:
+        return None
+
+
 def reel_caps(a, lang):
     """-> [[{s,e,t}] per clip] with t in `lang`: the caption text itself when the episode already speaks that language, else a cached translation
     (one background model call per episode and language, deduplicated and capped per hour). -> (clips or None, 'ok'|'pending'|'none')."""
@@ -55,19 +64,20 @@ def reel_caps(a, lang):
     except Exception:
         pass
     key = (vg.ukey(a), lang)
+    fb = (_cached(a, "en", sig) if lang != "en" else None) or clips        # until the translation exists: English captions, else the episode's own language
     if key in _CAP_RUN:
-        return clips, "pending"                     # translation under way: show the original-language captions meanwhile
+        return fb, "pending"
     if time.time() - _CAP_FAIL.get(key, 0) < 1800:
-        return clips, "orig"
+        return fb, "orig"
     hr = time.strftime("%Y%m%d%H")
     if _CAP_HOUR["h"] != hr:
         _CAP_HOUR.update(h=hr, n=0)
     if _CAP_HOUR["n"] >= CAP_HOURLY_CAP:
-        return clips, "orig"
+        return fb, "orig"
     _CAP_HOUR["n"] += 1
     _CAP_RUN.add(key)
     threading.Thread(target=_translate, args=(vg.ukey(a), lang, clips, sig, path), daemon=True).start()
-    return clips, "pending"
+    return fb, "pending"
 
 
 def _translate(vid, lang, clips, sig, path):
