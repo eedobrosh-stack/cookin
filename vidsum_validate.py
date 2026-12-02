@@ -128,6 +128,37 @@ def _apply(art, old, new):
     return done
 
 
+def _gemini_check(prompt):
+    """One small JSON call to Gemini Flash (a different model than the DeepSeek writer). Own request, not va._gemini: that one holds the global
+    lock and the long pacing gap meant for big audio requests, which would stall podcast transcription."""
+    import urllib.request
+    key = (va.secret("GEMINI_API_KEY") or "").strip()
+    if not key:
+        raise RuntimeError("no gemini key")
+    body = {"contents": [{"role": "user", "parts": [{"text": prompt}]}],
+            "generationConfig": {"temperature": 0.1, "response_mime_type": "application/json", "maxOutputTokens": 4000}}
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/{va.GEMINI_MODEL}:generateContent?key={key}"
+    req = urllib.request.Request(url, data=json.dumps(body).encode(), headers={"Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=120) as r:
+        res = json.loads(r.read().decode())
+    um = res.get("usageMetadata") or {}
+    va._tok_log(va.GEMINI_MODEL, um.get("promptTokenCount", 0), um.get("candidatesTokenCount", 0))
+    data = json.loads(res["candidates"][0]["content"]["parts"][0]["text"])
+    return data if isinstance(data, dict) else {"issues": [], "replacements": []}
+
+
+def _check(prompt, rec):
+    """Gemini Flash first; LunaRoute (same family as the writer, weaker as a check) only when Gemini is unavailable."""
+    try:
+        rec["checker"] = "gemini"
+        return _gemini_check(prompt)
+    except Exception as e:
+        rec["checker"] = "luna"
+        rec["gemini_error"] = str(e)[:120]
+        return va._luna(prompt, 8000)[0]
+
+
+
 def validate_article(art, transcript, vid=""):
     """-> the article, repaired in place where it is safe. Never raises."""
     rec = {"t": time.strftime("%Y-%m-%d %H:%M:%S"), "vid": vid, "title": (art.get("title") or "")[:80]}
@@ -171,7 +202,7 @@ def validate_article(art, transcript, vid=""):
             "Return JSON only: {\"issues\":[\"short description\"],\"replacements\":[{\"old\":\"EXACT substring of the article (at least 4 characters)\",\"new\":\"replacement\"}]}. "
             "Use empty lists when nothing is wrong. For a long title, old is the whole title.\n\n"
             "ARTICLE:\n" + json.dumps(doc, ensure_ascii=False)[:24000] + "\n\nNUMBERS TO CHECK:\n" + (json.dumps(ev, ensure_ascii=False) if ev else "none"))
-        res, _tok, _stop = va._luna(prompt, 8000)
+        res = _check(prompt, rec)
         applied = 0
         for r in (res.get("replacements") or [])[:10]:
             if isinstance(r, dict) and _apply(art, r.get("old"), clean_text(r.get("new"))):
