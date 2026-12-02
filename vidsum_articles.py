@@ -2175,7 +2175,7 @@ def _can_edit_source(c, user):
 # ------------------------------------------------------- channel watcher ---
 CH_PATH = os.path.join(multiuser.DATA_DIR, "vidsum_channels.json")
 _CH_IO = threading.Lock()
-WATCH_DAILY_CAP = int(os.environ.get("VIDSUM_WATCH_DAILY_CAP", "200"))   # was 120: expected load is ~125/day, so a backlog could never drain
+WATCH_DAILY_CAP = int(os.environ.get("VIDSUM_WATCH_DAILY_CAP", "300"))   # was 120: expected load is ~125/day, so a backlog could never drain
 SERVER_PODCAST_MAX_MIN = int(os.environ.get("VIDSUM_PODCAST_MAX_MIN", "40"))   # podcast episodes longer than this are transcribed by the Mac (Whisper), not Gemini audio
 
 
