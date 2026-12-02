@@ -4208,6 +4208,29 @@ def handle_get(handler, path, qs):
         rv = _load_reel_reviews()
         handler._json({"ok": True, "reviews": {k: v for k, v in rv.items() if not sl or k.startswith(sl + ":")}})
         return True
+    if path == "/api/vidsum/admin/article-text":             # admin: the written text of one article (all languages) for the text-quality audit
+        user = current_user(handler)
+        if not (user and user.get("admin")):
+            handler._json({"error": "forbidden"}, 403)
+            return True
+        sl = (qs.get("slug") or [""])[0]
+        if not sl or "/" in sl or ".." in sl:
+            handler._json({"error": "bad slug"}, 400)
+            return True
+        try:
+            with open(os.path.join(ART_DIR, sl + ".json"), encoding="utf-8") as f:
+                a = json.load(f)
+        except Exception:
+            handler._json({"error": "not found"}, 404)
+            return True
+        cap = lambda o: json.loads(json.dumps(o, ensure_ascii=False)[:30000]) if len(json.dumps(o, ensure_ascii=False)) <= 30000 else json.dumps(o, ensure_ascii=False)[:30000]
+        tr = a.get("tr") if isinstance(a.get("tr"), dict) else {}
+        handler._json({"ok": True, "slug": a["slug"], "vid": a.get("vid"), "kind": a.get("kind"), "channel": a.get("channel"), "lang": a.get("lang"), "created": a.get("created"),
+                       "title": a.get("title"), "subtitle": a.get("subtitle"), "title_en": a.get("title_en"), "key_points": a.get("key_points"), "blocks": cap(a.get("blocks")),
+                       "en": cap(a.get("en")), "tr_langs": sorted(tr), "tr": {lg: cap(v) for lg, v in list(tr.items())[:3]},
+                       "reels": [{"t": g.get("t"), "te": g.get("te"), "sum": g.get("sum"), "rk": g.get("rk")} for g in (a.get("reels") or [])[:12]],
+                       "engine": a.get("engine"), "source": a.get("source")})
+        return True
     if path == "/api/vidsum/admin/reel-audit":              # admin: everything a reviewer needs to judge one episode's reels (content, cut edges, captions per language)
         user = current_user(handler)
         if not (user and user.get("admin")):
