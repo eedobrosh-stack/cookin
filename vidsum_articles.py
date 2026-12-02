@@ -733,6 +733,16 @@ def _finalize(data, dur, extra):
             "duration": dur, **extra}
 
 
+def _validated(art, tr, vid):
+    """the validation pass (vidsum_validate): dashes, timestamp order, stray scripts, numbers and headline/body consistency. Never raises."""
+    try:
+        import vidsum_validate
+        return vidsum_validate.validate_article(art, tr.get("transcript") or "", vid)
+    except Exception as e:
+        log(f"vidsum validate {vid} failed: {str(e)[:160]}")
+        return art
+
+
 def _release_from_feeds(vid, source_id=None):
     """Real release moment (UTC ISO) of a video from the public RSS feed of its source / its channel."""
     import datetime as _dt
@@ -1007,6 +1017,7 @@ def _run_luna_inner(vid):
                     en_art = _finalize(edata, dur, {"channel": channel, "src_title": title, "tokens": tokens,
                                                     "method": (used or ("luna-gemini-audio" if tr.get("source") == "gemini-audio" else "luna-whisper" if rss_extra else "luna-captions")) + "+en-first",
                                                     "finish": fin, "published": pub, "published_at": tr.get("published_at"), **rss_extra})
+                    en_art = _validated(en_art, tr, vid)
                     he = vidsum_translate.to_hebrew(en_art)
                     art = dict(en_art, **he)
                     art["en"] = {"title": en_art["title"], "standfirst": en_art["standfirst"], "lead": en_art["lead"], "key_points": en_art["key_points"],
@@ -1024,9 +1035,9 @@ def _run_luna_inner(vid):
                 if _ts_ok(data, dur):
                     break
                 log(f"vidsum {vid} luna bad timestamps (dur={dur}); {'retrying' if not retry else 'accepting'}")
-            _save_article(vid, _finalize(data, dur, {"channel": channel, "src_title": title, "tokens": tokens,
+            _save_article(vid, _validated(_finalize(data, dur, {"channel": channel, "src_title": title, "tokens": tokens,
                                                      "method": used or ("luna-gemini-audio" if tr.get("source") == "gemini-audio" else "luna-whisper" if rss_extra else "luna-captions"), "finish": fin, "published": pub,
-                                                     "published_at": tr.get("published_at"), **rss_extra}))
+                                                     "published_at": tr.get("published_at"), **rss_extra}), tr, vid))
         except Exception as e:
             log(f"vidsum {vid} luna FAILED: {str(e)[:400]}")
             _set_job(vid, status="failed", error=str(e)[:300])
@@ -4207,6 +4218,24 @@ def handle_get(handler, path, qs):
         sl = (qs.get("slug") or [""])[0]
         rv = _load_reel_reviews()
         handler._json({"ok": True, "reviews": {k: v for k, v in rv.items() if not sl or k.startswith(sl + ":")}})
+        return True
+    if path == "/api/vidsum/admin/validation":               # admin: what the validation pass found and fixed on recently written articles
+        user = current_user(handler)
+        if not (user and user.get("admin")):
+            handler._json({"error": "forbidden"}, 403)
+            return True
+        rows = []
+        try:
+            import vidsum_validate
+            with open(vidsum_validate.LOG_PATH, encoding="utf-8") as f:
+                for line in f.readlines()[-200:]:
+                    try:
+                        rows.append(json.loads(line))
+                    except ValueError:
+                        pass
+        except OSError:
+            pass
+        handler._json({"ok": True, "n": len(rows), "with_issues": sum(1 for r in rows if r.get("issues") or r.get("applied")), "rows": rows[-60:]})
         return True
     if path == "/api/vidsum/admin/article-text":             # admin: the written text of one article (all languages) for the text-quality audit
         user = current_user(handler)
