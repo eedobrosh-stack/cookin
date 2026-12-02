@@ -17,9 +17,16 @@ DAILY_MINUTES = int(os.environ.get("VIDSUM_PODCAST_MIN_PER_DAY", "600"))   # aud
 _ONE = threading.Semaphore(1)
 
 
-def _today_minutes():
+GROQ_DAILY_MIN = int(os.environ.get("GROQ_MAX_MIN_PER_DAY", "24000"))      # spend guard for server mode: audio minutes per day (400 h, about $16 at Groq's price)
+GROQ_URL = "https://api.groq.com/openai/v1/audio/transcriptions"
+GROQ_MODEL = "whisper-large-v3-turbo"
+GROQ_CHUNK_S = 1200                                                        # ffmpeg cuts the audio into 20-minute 16 kHz mono mp3 pieces (~5 MB, far under Groq's 25 MB file limit)
+GROQ_MAX_MB = 400
+
+
+def _today_minutes(field="gemini_stt"):
     today = time.strftime("%Y-%m-%d")
-    return sum((j.get("duration") or 2400) / 60 for j in va._load_jobs().values() if (j.get("gemini_stt") or "").startswith(today))
+    return sum((j.get("duration") or 2400) / 60 for j in va._load_jobs().values() if (j.get(field) or "").startswith(today))
 
 
 def hebrew_share(s):
@@ -164,11 +171,108 @@ def transcribe(vid, job):
             pass
 
 
-def once():
-    """Take at most one waiting podcast episode, newest-added sources first. Returns True if one was attempted."""
-    if not (multiuser.secret("GEMINI_API_KEY") or "").strip() or _today_minutes() >= DAILY_MINUTES:
-        return False
-    pick = None
+def _groq_post(path, iso, key):
+    """One audio piece -> Groq verbose_json (segments with start/end seconds). Waits out rate limits."""
+    import json, urllib.error, urllib.request, uuid
+    bd = "----pawed" + uuid.uuid4().hex
+    fields = [("model", GROQ_MODEL), ("response_format", "verbose_json"), ("temperature", "0")] + ([("language", iso)] if iso else [])
+    body = b""
+    for k, v in fields:
+        body += f'--{bd}\r\nContent-Disposition: form-data; name="{k}"\r\n\r\n{v}\r\n'.encode()
+    with open(path, "rb") as f:
+        body += f'--{bd}\r\nContent-Disposition: form-data; name="file"; filename="a.mp3"\r\nContent-Type: audio/mpeg\r\n\r\n'.encode() + f.read() + f"\r\n--{bd}--\r\n".encode()
+    last = ""
+    for attempt in range(6):
+        req = urllib.request.Request(GROQ_URL, data=body, headers={"Authorization": "Bearer " + key, "Content-Type": "multipart/form-data; boundary=" + bd,
+                                                                   "User-Agent": "pawed-stt/1.0"})
+        try:
+            with urllib.request.urlopen(req, timeout=300) as r:
+                return json.loads(r.read().decode())
+        except urllib.error.HTTPError as e:
+            last = f"{e.code}: {e.read().decode()[:200]}"
+            if e.code in (429, 500, 502, 503) and attempt < 5:
+                try:
+                    wait = float(e.headers.get("retry-after") or 0)
+                except ValueError:
+                    wait = 0
+                time.sleep(min(120, max(wait, 10 * (attempt + 1))))
+                continue
+            raise RuntimeError("groq " + last)
+        except (TimeoutError, urllib.error.URLError, ConnectionError, OSError) as e:
+            last = str(e)[:160]
+            time.sleep(10 * (attempt + 1))
+    raise RuntimeError("groq unreachable: " + last)
+
+
+def groq_transcribe(vid, job):
+    """Whisper large-v3-turbo on Groq (the model the Mac runs) for an episode of any length -> dict for relay_transcript. Raises on any failure."""
+    import glob, subprocess
+    key = (multiuser.secret("GROQ_API_KEY") or "").strip()
+    if not key:
+        raise RuntimeError("GROQ_API_KEY missing")
+    lang = episode_language(job)
+    iso = "he" if lang == "Hebrew" else (job.get("language") if job.get("language") in ("en", "he") else None)       # other languages: Whisper detects it
+    ff = multiuser._ffmpeg()
+    if not ff:
+        raise RuntimeError("ffmpeg missing")
+    tmp = tempfile.mkdtemp(prefix="gstt_")
+    src = os.path.join(tmp, "src")
+    try:
+        import urllib.request
+        size = 0
+        with urllib.request.urlopen(urllib.request.Request(job["audio"], headers={"User-Agent": "Mozilla/5.0 (pawed)"}), timeout=120) as r, open(src, "wb") as f:
+            while True:
+                chunk = r.read(1 << 20)
+                if not chunk:
+                    break
+                size += len(chunk)
+                if size > GROQ_MAX_MB * (1 << 20):
+                    raise RuntimeError(f"audio larger than {GROQ_MAX_MB} MB")
+                f.write(chunk)
+        subprocess.run([ff, "-nostdin", "-v", "error", "-i", src, "-vn", "-ac", "1", "-ar", "16000", "-b:a", "32k", "-f", "segment", "-segment_time", str(GROQ_CHUNK_S),
+                        "-reset_timestamps", "1", os.path.join(tmp, "c%03d.mp3")], check=True, capture_output=True, timeout=1500)
+        os.remove(src)
+        pieces = sorted(glob.glob(os.path.join(tmp, "c*.mp3")))
+        if not pieces:
+            raise RuntimeError("ffmpeg produced no audio")
+        segs, audio_s = [], 0.0
+        for k, pth in enumerate(pieces):
+            res = _groq_post(pth, iso, key)
+            off = k * GROQ_CHUNK_S
+            for sg in res.get("segments") or []:
+                t = (sg.get("text") or "").strip()
+                if not t or (sg.get("no_speech_prob") or 0) > 0.8 and (sg.get("avg_logprob") or 0) < -1.0 or (sg.get("compression_ratio") or 0) > 2.4:
+                    continue                                              # silence / a repetition loop, the usual Whisper hallucinations
+                if segs and segs[-1][1] == t:
+                    continue
+                segs.append((off + float(sg.get("start") or 0), t))
+            audio_s = max(audio_s, off + float((res.get("segments") or [{}])[-1].get("end") or 0))
+        va._tok_log("groq-whisper-seconds", int(audio_s), 0)
+        lines, cur, t0 = [], [], None
+        for sec, t in segs:
+            if cur and sec - t0 >= 30:
+                lines.append(f"[{_fmt(t0)}] " + " ".join(cur))
+                cur, t0 = [], None
+            if t0 is None:
+                t0 = sec
+            cur.append(t)
+        if cur:
+            lines.append(f"[{_fmt(t0)}] " + " ".join(cur))
+        transcript = "\n".join(l for l in lines if len(l) >= 20)
+        if len(transcript) < 200:
+            raise RuntimeError("Groq returned too little speech")
+        if lang == "Hebrew" and hebrew_share(transcript) < 0.5:
+            raise RuntimeError("Groq transcript is not Hebrew")
+        return {"transcript": transcript, "duration": job.get("duration") or int(audio_s), "published_at": job.get("published_at"),
+                "published": (job.get("published_at") or "")[:10] or None, "title": job.get("title") or "", "channel": job.get("channel") or "",
+                "description": (job.get("description") or "")[:3000], "source": "groq-whisper"}
+    finally:
+        import shutil
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def _pick(stamp, max_min=None):
+    """claim the next waiting podcast episode for the server (newest-added sources first) -> (vid, job) or None"""
     with va.LOCK:
         jobs = va._load_jobs()
         for vid, _row in [(r["vid"], r) for r in va.relay_queue(40, for_mac=False) if r.get("kind") == "rss"]:
@@ -176,16 +280,43 @@ def once():
             if not j.get("audio"):
                 continue
             d = j.get("duration") or 0
-            if d and d > MAX_MIN * 60:
+            if max_min and d and d > max_min * 60:
                 continue
             if time.time() < j.get("gstt_next", 0):
                 continue
             j["srv_claim"] = time.time() + 480           # keeps the Mac away for ~12 minutes (relay_queue hides claims younger than 240 s)
-            j["gemini_stt"] = time.strftime("%Y-%m-%d %H:%M:%S")
-            pick = (vid, dict(j))
-            break
-        if pick:
+            j[stamp] = time.strftime("%Y-%m-%d %H:%M:%S")
             va._save_jobs(jobs)
+            return vid, dict(j)
+    return None
+
+
+def once():
+    """Take at most one waiting podcast episode, newest-added sources first. Returns True if one was attempted.
+    Mode (admin log page): mac = the server stays out; auto = Gemini audio for episodes up to MAX_MIN within the daily budget; server = Groq Whisper for every episode."""
+    mode = va.stt_mode()
+    if mode == "mac":
+        return False
+    if mode == "server" and (multiuser.secret("GROQ_API_KEY") or "").strip():
+        if _today_minutes("groq_stt") >= GROQ_DAILY_MIN:
+            return False
+        pick = _pick("groq_stt")
+        if not pick:
+            return False
+        vid, job = pick
+        with _ONE:
+            try:
+                va._event(vid, "fetching", "Groq Whisper transcription (server)", job)
+                with va.tok_ctx("podcast-stt-groq", vid, va._job_owner(vid)):
+                    req = groq_transcribe(vid, job)
+                va.relay_transcript({"vid": vid, **req})
+            except Exception as e:
+                va.log(f"vidsum groq stt {vid} failed, leaving it to the Mac: {va._scrub(str(e))[:200]}")
+                va._set_job(vid, srv_claim=0, groq_stt="", gstt_next=time.time() + 1800)
+        return True
+    if not (multiuser.secret("GEMINI_API_KEY") or "").strip() or _today_minutes() >= DAILY_MINUTES:
+        return False
+    pick = _pick("gemini_stt", MAX_MIN)
     if not pick:
         return False
     vid, job = pick
@@ -208,4 +339,4 @@ def loop():
             busy = once()
         except Exception as e:
             va.log(f"vidsum podcast stt loop error: {str(e)[:200]}")
-        time.sleep(15 if busy else 60)
+        time.sleep((3 if va.stt_mode() == "server" else 15) if busy else 60)

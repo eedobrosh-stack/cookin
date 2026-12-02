@@ -207,6 +207,7 @@
     <div class="tiles" id="tiles"></div>
     <div class="bar"><div class="chips" id="chips"></div><span id="stamp"></span></div>
     <div id="scan" class="scan"></div>
+    <section class="qbox admin-only" id="stt" style="display:none"></section>
     <section class="qbox" id="qbox"></section>
     <section class="qbox" id="traffic" style="display:none"></section>
     <div class="scroll"><table>
@@ -291,6 +292,22 @@ function render(){
 async function tick(){ try{ DATA = await (await fetch('/api/vidsum/logs?limit=400')).json(); render(); }catch(e){ $('stamp').textContent='שגיאת רענון'; } }
 $('today').textContent = new Date().toLocaleDateString('he-IL',{weekday:'long',day:'numeric',month:'long',year:'numeric'});
 tick(); setInterval(tick, 4000);
+async function sttLoad(){
+  try{
+    const r=await fetch('/api/vidsum/admin/stt-mode',{credentials:'same-origin'}); if(!r.ok) return; const d=await r.json();
+    const b=(m,t)=>'<button data-m="'+m+'" style="margin:0 4px;padding:6px 14px;border:1px solid #ccc;border-radius:8px;cursor:pointer;font-weight:'+(d.mode===m?'800':'400')+';background:'+(d.mode===m?'#e3222b':'#fff')+';color:'+(d.mode===m?'#fff':'#171717')+'">'+t+'</button>';
+    const el=$('stt'); el.style.display='block';
+    el.innerHTML='<h2>תמלול פודקאסטים: מי מתמלל</h2><div class="qsub">Mac = רק ה-Mac (Whisper). אוטומטי = Gemini בשרת לפרקים עד 40 דקות, השאר ב-Mac. שרת = Groq Whisper לכל הפרקים, ה-Mac רק גיבוי אחרי כשל.</div>'
+      +'<div style="margin:8px 0">'+b('mac','Mac')+b('auto','אוטומטי')+b('server','שרת (Groq)')+'</div>'
+      +'<div class="qsub">Groq היום: '+d.groq_min_today+' / '+d.groq_cap_min+' דק׳ · Gemini היום: '+d.gemini_min_today+' / '+d.gemini_cap_min+' דק׳ · ממתינים: '+d.waiting+'</div>'
+      +(d.groq_key?'<div class="qsub">מפתח Groq שמור.</div>':'<div class="qsub" style="color:#b9141c">אין מפתח Groq: הדבק כאן כדי לאפשר מצב שרת.</div>')
+      +'<div style="margin-top:6px"><input id="gk" type="password" placeholder="gsk_..." autocomplete="off" style="padding:6px;border:1px solid #ccc;border-radius:6px;width:260px;direction:ltr"> <button id="gks" style="padding:6px 12px;border:1px solid #ccc;border-radius:8px;cursor:pointer">שמור מפתח</button> <span id="gkm" class="qsub"></span></div>';
+    el.querySelectorAll('button[data-m]').forEach(x=>x.onclick=async()=>{const r=await fetch('/api/vidsum/admin/stt-mode',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({mode:x.dataset.m})});const j=await r.json();if(!r.ok)alert(j.error||'failed');sttLoad()});
+    $('gks').onclick=async()=>{const k=$('gk').value.trim();if(!k)return;const r=await fetch('/api/vidsum/admin/stt-mode',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({groq_key:k})});const j=await r.json();$('gkm').textContent=r.ok?'נשמר':(j.error||'failed');if(r.ok)sttLoad()};
+  }catch(e){}
+}
+sttLoad(); setInterval(sttLoad, 30000);
+
 
 let TDAYS=7;
 function dayCountry(T){

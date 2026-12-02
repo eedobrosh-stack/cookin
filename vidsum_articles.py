@@ -1153,8 +1153,31 @@ def relay_discovered(req):
     return out
 
 
+STT_MODE_PATH = os.path.join(multiuser.DATA_DIR, "vidsum_stt_mode.json")
+
+
+def stt_mode():
+    """Who transcribes podcast episodes: 'auto' (server Gemini for short ones, Mac Whisper for the rest), 'server' (Groq Whisper for every episode, Mac only as the
+    fallback after a server failure) or 'mac' (the server never transcribes). Set from the admin log page."""
+    try:
+        with open(STT_MODE_PATH, encoding="utf-8") as f:
+            m = json.load(f).get("mode")
+    except Exception:
+        m = "auto"
+    return m if m in ("auto", "server", "mac") else "auto"
+
+
+def set_stt_mode(m):
+    tmp = STT_MODE_PATH + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump({"mode": m, "at": time.strftime("%Y-%m-%d %H:%M:%S")}, f)
+    os.replace(tmp, STT_MODE_PATH)
+
+
 def relay_queue(limit=15, for_mac=True):
     out = []
+    mode = stt_mode()
+    groq_on = bool((secret("GROQ_API_KEY") or "").strip())
     fresh = time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(time.time() - 24 * 3600))
     new_src = {c["id"] for c in _load_ch()["channels"] if (c.get("added") or "") >= fresh}      # sources added in the last 24 h go first
     for v, j in sorted(_load_jobs().items(), key=lambda kv: (0 if kv[1].get("priority") else 1, 0 if kv[1].get("source") in new_src else 1, kv[1].get("priority") or kv[1].get("submitted", ""))):
@@ -1162,7 +1185,9 @@ def relay_queue(limit=15, for_mac=True):
             continue
         if j.get("srv_claim") and time.time() - j["srv_claim"] < 240:              # the server is fetching this one itself
             continue
-        if for_mac and j.get("kind") == "rss" and not j.get("gstt_next") and (secret("GEMINI_API_KEY") or "").strip() \
+        if for_mac and j.get("kind") == "rss" and not j.get("gstt_next") and mode == "server" and groq_on:       # server mode: Groq takes every podcast episode; the Mac only gets what the server failed on
+            continue
+        if for_mac and j.get("kind") == "rss" and not j.get("gstt_next") and mode != "mac" and (secret("GEMINI_API_KEY") or "").strip() \
                 and (j.get("duration") or 0) <= SERVER_PODCAST_MAX_MIN * 60:             # a long episode is the Mac's from the start (Whisper), no head start
             try:                                                                    # a fresh podcast episode: the server's Gemini path gets 4 minutes' head start
                 if time.time() - calendar.timegm(time.strptime(j.get("submitted", ""), "%Y-%m-%d %H:%M:%S")) < 240:
@@ -3740,6 +3765,17 @@ def handle_get(handler, path, qs):
         j = vidsum_tweets.JOBS.get((qs.get("id") or [""])[0])
         handler._json({"ok": bool(j), **(j or {})})
         return True
+    if path == "/api/vidsum/admin/stt-mode":
+        user = current_user(handler)
+        if not (user and user.get("admin")):
+            handler._json({"error": "forbidden"}, 403)
+            return True
+        import podstt
+        handler._json({"ok": True, "mode": stt_mode(), "groq_key": bool((secret("GROQ_API_KEY") or "").strip()), "gemini_key": bool((secret("GEMINI_API_KEY") or "").strip()),
+                       "groq_min_today": int(podstt._today_minutes("groq_stt")), "groq_cap_min": podstt.GROQ_DAILY_MIN,
+                       "gemini_min_today": int(podstt._today_minutes()), "gemini_cap_min": podstt.DAILY_MINUTES,
+                       "waiting": sum(1 for j in _load_jobs().values() if j.get("status") == "needs_transcript")})
+        return True
     if path in ("/vidsum/stats", "/vidsum/stats/"):
         _serve(handler, STATS_PAGE)
         return True
@@ -4478,6 +4514,37 @@ def _load_reel_reviews():
 
 def handle_post(handler, path, req):
     _set_geo_ctx(handler)
+    if path == "/api/vidsum/admin/stt-mode":                 # admin: choose who transcribes podcasts, optionally store the Groq key (never returned)
+        user = current_user(handler)
+        if not (user and user.get("admin")):
+            handler._json({"error": "forbidden"}, 403)
+            return True
+        gk = str(req.get("groq_key") or "").strip()
+        if gk:
+            if not re.fullmatch(r"gsk_[\w-]{20,200}", gk):
+                handler._json({"error": "that does not look like a Groq key (starts with gsk_)"}, 400)
+                return True
+            with LOCK:
+                try:
+                    with open(multiuser.SECRETS_PATH, encoding="utf-8") as f:
+                        sec = json.load(f)
+                except Exception:
+                    sec = {}
+                sec["GROQ_API_KEY"] = gk
+                tmp = multiuser.SECRETS_PATH + ".tmp"
+                with open(tmp, "w", encoding="utf-8") as f:
+                    json.dump(sec, f)
+                os.replace(tmp, multiuser.SECRETS_PATH)
+                multiuser._SECRETS = None
+        m = str(req.get("mode") or "")
+        if m:
+            if m not in ("auto", "server", "mac") or (m == "server" and not (multiuser.secret("GROQ_API_KEY") or "").strip()):
+                handler._json({"error": "unknown mode, or server mode without a Groq key"}, 400)
+                return True
+            set_stt_mode(m)
+            log(f"vidsum stt mode -> {m}")
+        handler._json({"ok": True, "mode": stt_mode(), "groq_key": bool((multiuser.secret("GROQ_API_KEY") or "").strip())})
+        return True
     if path == "/api/vidsum/admin/tweet-match":              # admin: start a tweet -> reel matching job (suggest only, nothing is posted)
         user = current_user(handler)
         if not (user and user.get("admin")):
