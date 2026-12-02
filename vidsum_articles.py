@@ -2450,6 +2450,7 @@ def watch_rss():
         if todo:
             todo.sort(key=lambda t: t[0], reverse=True)       # newest first: with a backlog the site catches up from today backwards
             queues.append((ch, [(eid, it) for _, eid, it in todo]))
+    queues.sort(key=lambda cq: (cq[0].get("last_sub", 0), random.random()))     # longest-unserved source first: with the cap hit every day, list order starved the sources added last (JP/KR/NO/FI/SE/NL/ZH ingested nothing for 9 days)
     rnd = 0
     while used < WATCH_DAILY_CAP and any(len(q) > rnd for _, q in queues):
         for ch, q in queues:
@@ -2461,6 +2462,7 @@ def watch_rss():
             if ch.get("owner_id") and _used_today(d, today, ch["owner_id"]) >= USER_DAILY_VIDEOS:
                 continue
             if _submit_rss(ch, it):
+                ch["last_sub"] = time.time()
                 seens[ch["id"]][1].add(eid)
                 used += 1
                 cnt["n"] += 1
