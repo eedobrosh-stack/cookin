@@ -159,7 +159,7 @@ def _check(prompt, rec):
 
 
 
-def validate_article(art, transcript, vid=""):
+def validate_article(art, transcript, vid="", description=""):
     """-> the article, repaired in place where it is safe. Never raises."""
     rec = {"t": time.strftime("%Y-%m-%d %H:%M:%S"), "vid": vid, "title": (art.get("title") or "")[:80]}
     try:
@@ -209,6 +209,94 @@ def validate_article(art, transcript, vid=""):
                 applied += 1
         rec["issues"] = [str(i)[:200] for i in (res.get("issues") or [])][:8]
         rec["applied"] = applied
+        if transcript and rec.get("checker") == "gemini":
+            rec["claims"] = _claims_check(art, transcript, description)
+    except Exception as e:
+        rec["error"] = str(e)[:200]
+    try:
+        with open(LOG_PATH, "a", encoding="utf-8") as f:
+            f.write(json.dumps(rec, ensure_ascii=False) + "\n")
+    except OSError:
+        pass
+    return art
+
+
+_FOREIGN = re.compile(r"[\u0400-\u04ff\u0600-\u06ff\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]")   # Cyrillic, Arabic, kana, CJK, Hangul
+
+
+def _claims_check(art, transcript, description):
+    """Claim-vs-transcript check (the audit showed the pass missed invented facts): one Gemini Flash call sees the article and the WHOLE transcript
+    (+ the video description) and lists claims about people, roles, employers, places, years and numbers the sources contradict or never mention.
+    Only 'invented'/'contradicted' findings with an exact replacement are applied (neutral wording); 'unverified' is logged only, because the writer
+    legitimately repairs garbled names from context. -> short log summary"""
+    tr = transcript if len(transcript) <= 150000 else transcript[:75000] + "\n...\n" + transcript[-75000:]
+    doc = {"title": art.get("title"), "standfirst": art.get("standfirst"), "key_points": art.get("key_points"),
+           "blocks": [b.get("text") if b.get("type") != "list" else b.get("items") for b in art.get("blocks") or []]}
+    prompt = (
+        "You fact-check a news article that summarizes a podcast or video episode against its automatic transcript (speech recognition, so names and words are often garbled) and its description.\n"
+        "List only claims about a PERSON, ROLE or JOB, EMPLOYER, PLACE, YEAR, or NUMBER in the article that the sources do not support. Classify each:\n"
+        "- invented: the transcript and description say nothing like it, and it looks like a misread garbled word (for example a profession the speaker never mentions).\n"
+        "- contradicted: the sources say something different (other year, number, role, person).\n"
+        "- unverified: absent from the sources but plausible, or a name the transcript spells differently (the writer may have fixed it from context). Do NOT use this for things you simply cannot find; use it only when unsure.\n"
+        "A claim supported by the description counts as supported. Ignore style, paraphrase and common-knowledge context.\n"
+        "For invented or contradicted, give fix_old (EXACT substring of the article, at least 4 characters) and fix_new (a neutral replacement that removes the unsupported detail or states what the sources say; no dashes; same language as fix_old).\n"
+        "Return JSON only: {\"findings\":[{\"claim\":\"...\",\"kind\":\"invented|contradicted|unverified\",\"evidence\":\"transcript words or 'none'\",\"fix_old\":\"...\",\"fix_new\":\"...\"}]}. Empty list when everything is supported.\n\n"
+        "ARTICLE:\n" + json.dumps(doc, ensure_ascii=False)[:30000] + "\n\nDESCRIPTION:\n" + (description or "none")[:2500] + "\n\nTRANSCRIPT:\n" + tr)
+    out = {"applied": 0, "unverified": [], "fixed": []}
+    try:
+        res = _gemini_check(prompt)
+        for f in (res.get("findings") or [])[:12]:
+            if not isinstance(f, dict):
+                continue
+            kind = f.get("kind")
+            if kind in ("invented", "contradicted") and _apply(art, f.get("fix_old"), clean_text(f.get("fix_new"))):
+                out["applied"] += 1
+                out["fixed"].append(f"{kind}: {str(f.get('claim'))[:100]}")
+            elif kind in ("invented", "contradicted", "unverified"):
+                out["unverified"].append(f"{kind}: {str(f.get('claim'))[:100]}")
+    except Exception as e:
+        out["error"] = str(e)[:120]
+    return out
+
+
+def validate_hebrew(art, vid=""):
+    """The Hebrew text of an article: no dashes, no Arabic/Cyrillic/CJK/Hangul characters inside Hebrew sentences (a name that is part of the source channel
+    or title is allowed), title at most MAX_TITLE characters. Gemini Flash repairs what it finds with minimal replacements. Never raises."""
+    rec = {"t": time.strftime("%Y-%m-%d %H:%M:%S"), "vid": vid, "kind": "he", "title": (art.get("title") or "")[:80]}
+    try:
+        for name in ("title", "standfirst", "lead"):
+            if isinstance(art.get(name), str):
+                art[name] = clean_text(art[name])
+        art["key_points"] = [clean_text(k) for k in art.get("key_points") or []]
+        for b in art.get("blocks") or []:
+            if b.get("type") == "list":
+                b["items"] = [clean_text(i) for i in b.get("items") or []]
+            elif isinstance(b.get("text"), str):
+                b["text"] = clean_text(b["text"])
+        allowed = " ".join(str(art.get(k) or "") for k in ("channel", "src_title"))
+        leaks = []
+        for _l, txt in _all_fields(art):
+            for w in re.findall(r"\S*" + _FOREIGN.pattern + r"\S*", txt):
+                w = w.strip(".,;:!?()[]\"'")
+                if w and w not in allowed and not any(w == x[0] for x in leaks):
+                    leaks.append((w, txt[:160]))
+        long_title = len(art.get("title") or "") > MAX_TITLE
+        rec["leaks"] = [x[0] for x in leaks[:8]]
+        rec["long_title"] = long_title
+        if leaks or long_title:
+            tasks = []
+            if leaks:
+                tasks.append("Words with characters of another alphabet (Arabic, Cyrillic, Chinese, Japanese, Korean) sit inside Hebrew text. Replace each such word with the right Hebrew word or a Hebrew transliteration:\n"
+                             + json.dumps([{"word": w, "sentence_start": c} for w, c in leaks[:8]], ensure_ascii=False))
+            if long_title:
+                tasks.append("The title is longer than %d characters: shorten it, keeping its meaning, in Hebrew. old is the whole title:\n%s" % (MAX_TITLE, art.get("title")))
+            prompt = ("You are the copy editor of a Hebrew news site. Fix ONLY the problems below with minimal exact-text replacements; never add facts. No dashes (em, en, double hyphen) in new text.\n"
+                      + "\n".join(tasks) + "\nReturn JSON only: {\"replacements\":[{\"old\":\"EXACT substring of the article (at least 4 characters; for a short word include a neighbouring word)\",\"new\":\"replacement\"}]}.\n\n"
+                      "ARTICLE:\n" + json.dumps({"title": art.get("title"), "standfirst": art.get("standfirst"), "key_points": art.get("key_points"),
+                                                  "blocks": [b.get("text") if b.get("type") != "list" else b.get("items") for b in art.get("blocks") or []]}, ensure_ascii=False)[:24000])
+            res = _gemini_check(prompt)
+            rec["applied"] = sum(1 for r in (res.get("replacements") or [])[:12]
+                                 if isinstance(r, dict) and _apply(art, r.get("old"), clean_text(r.get("new"))))
     except Exception as e:
         rec["error"] = str(e)[:200]
     try:

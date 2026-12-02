@@ -582,6 +582,7 @@ def _text_prompt_en(title, channel, dur, transcript, retry=False):
     return (p + "\nWrite everything in English (names in their original English spelling). The topic and topics values must be copied EXACTLY, in Hebrew, from the allowed section list. "
             "The transcript is automatic speech recognition and contains word errors: infer the intended words from context and fix obvious mistakes "
             "(names, numbers), never copy garbled text.\n"
+            "The title must be at most 100 characters. Use only facts the transcript or the video description supports: a role, an employer or a year that is not there must not appear.\n"
             "Return ONLY one valid JSON object, no markdown. Never use the ASCII double-quote character inside a string value (use single quotes instead), so the JSON stays valid. Shape:\n" + SCHEMA_HINT
             + "\n\nTRANSCRIPT (each line starts with its timestamp in brackets):\n" + transcript)
 
@@ -733,11 +734,21 @@ def _finalize(data, dur, extra):
             "duration": dur, **extra}
 
 
+def _validated_he(art, vid):
+    """validation of the HEBREW text (the translation of an English-first article, or a direct Hebrew write): stray scripts, dashes, long title. Never raises."""
+    try:
+        import vidsum_validate
+        return vidsum_validate.validate_hebrew(art, vid)
+    except Exception as e:
+        log(f"vidsum validate-he {vid} failed: {str(e)[:160]}")
+        return art
+
+
 def _validated(art, tr, vid):
     """the validation pass (vidsum_validate): dashes, timestamp order, stray scripts, numbers and headline/body consistency. Never raises."""
     try:
         import vidsum_validate
-        return vidsum_validate.validate_article(art, tr.get("transcript") or "", vid)
+        return vidsum_validate.validate_article(art, tr.get("transcript") or "", vid, tr.get("description") or "")
     except Exception as e:
         log(f"vidsum validate {vid} failed: {str(e)[:160]}")
         return art
@@ -1019,7 +1030,7 @@ def _run_luna_inner(vid):
                                                     "finish": fin, "published": pub, "published_at": tr.get("published_at"), **rss_extra})
                     en_art = _validated(en_art, tr, vid)
                     he = vidsum_translate.to_hebrew(en_art)
-                    art = dict(en_art, **he)
+                    art = _validated_he(dict(en_art, **he), vid)
                     art["en"] = {"title": en_art["title"], "standfirst": en_art["standfirst"], "lead": en_art["lead"], "key_points": en_art["key_points"],
                                  "blocks": en_art["blocks"], "original": True, "at": time.strftime("%Y-%m-%d %H:%M:%S"), "model": LUNA_MODEL}
                     _save_article(vid, art)
@@ -1035,9 +1046,9 @@ def _run_luna_inner(vid):
                 if _ts_ok(data, dur):
                     break
                 log(f"vidsum {vid} luna bad timestamps (dur={dur}); {'retrying' if not retry else 'accepting'}")
-            _save_article(vid, _validated(_finalize(data, dur, {"channel": channel, "src_title": title, "tokens": tokens,
+            _save_article(vid, _validated_he(_validated(_finalize(data, dur, {"channel": channel, "src_title": title, "tokens": tokens,
                                                      "method": used or ("luna-gemini-audio" if tr.get("source") == "gemini-audio" else "luna-whisper" if rss_extra else "luna-captions"), "finish": fin, "published": pub,
-                                                     "published_at": tr.get("published_at"), **rss_extra}), tr, vid))
+                                                     "published_at": tr.get("published_at"), **rss_extra}), tr, vid), vid))
         except Exception as e:
             log(f"vidsum {vid} luna FAILED: {str(e)[:400]}")
             _set_job(vid, status="failed", error=str(e)[:300])

@@ -30,7 +30,8 @@ def _prompt(src, to="English", frm=None):
     frm = frm or ("English" if to == "Hebrew" else "Hebrew")
     site = ("an Israeli news portal, in the style of a Hebrew news site feature" if to == "Hebrew" else
             "an English-language news site" if to == "English" else f"a {to}-language news site")
-    style = ("Use news-style Hebrew attribution (\u05dc\u05d3\u05d1\u05e8\u05d9\u05d5, \u05dc\u05d8\u05e2\u05e0\u05ea\u05d5). " if to == "Hebrew"
+    style = ("Use news-style Hebrew attribution (\u05dc\u05d3\u05d1\u05e8\u05d9\u05d5, \u05dc\u05d8\u05e2\u05e0\u05ea\u05d5). Write people's and places' names in Hebrew letters (transliterate them); only brand and company names may stay in Latin letters. "
+             "Never put Arabic, Cyrillic, Chinese, Japanese or Korean characters inside Hebrew sentences. The title must be at most 100 characters. " if to == "Hebrew"
              else "Transliterate Hebrew names the common way. " if to == "English"
              else f"Use the natural {to} journalistic attribution style (said, according to) and keep proper names in their usual spelling. ")
     return (f"Translate this {frm} news article (a written summary of a podcast or video episode) into natural, fluent {to} for {site}. "
