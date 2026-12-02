@@ -734,6 +734,9 @@ def _finalize(data, dur, extra):
             "duration": dur, **extra}
 
 
+_VHE = {}
+
+
 def _validated_he(art, vid):
     """validation of the HEBREW text (the translation of an English-first article, or a direct Hebrew write): stray scripts, dashes, long title. Never raises."""
     try:
@@ -4229,6 +4232,50 @@ def handle_get(handler, path, qs):
         sl = (qs.get("slug") or [""])[0]
         rv = _load_reel_reviews()
         handler._json({"ok": True, "reviews": {k: v for k, v in rv.items() if not sl or k.startswith(sl + ":")}})
+        return True
+    if path == "/api/vidsum/admin/validate-he":             # admin: run the Hebrew validation pass over existing articles (day=YYYY-MM-DD, source=transcript source, run=1 starts)
+        user = current_user(handler)
+        if not (user and user.get("admin")):
+            handler._json({"error": "forbidden"}, 403)
+            return True
+        day = (qs.get("day") or [time.strftime("%Y-%m-%d")])[0]
+        srcf = (qs.get("source") or [""])[0]
+        if (qs.get("run") or [""])[0] == "1" and not _VHE.get("running"):
+            def _go():
+                import vidsum_validate
+                _VHE.clear()
+                _VHE.update({"running": True, "day": day, "source": srcf, "seen": 0, "changed": 0, "errors": 0, "changes": []})
+                try:
+                    for n in sorted(os.listdir(ART_DIR)):
+                        if not n.endswith(".json"):
+                            continue
+                        try:
+                            with open(os.path.join(ART_DIR, n), encoding="utf-8") as f:
+                                a = json.load(f)
+                            if not str(a.get("created") or "").startswith(day):
+                                continue
+                            if srcf:
+                                try:
+                                    with open(os.path.join(TR_DIR, (a.get("vid") or "") + ".json"), encoding="utf-8") as f:
+                                        if (json.load(f).get("source") or "") != srcf:
+                                            continue
+                                except (OSError, ValueError):
+                                    continue
+                            _VHE["seen"] += 1
+                            before = json.dumps({k: a.get(k) for k in ("title", "standfirst", "lead", "key_points", "blocks")}, ensure_ascii=False, sort_keys=True)
+                            b = vidsum_validate.validate_hebrew(json.loads(json.dumps(a)), a.get("vid") or "")
+                            after = json.dumps({k: b.get(k) for k in ("title", "standfirst", "lead", "key_points", "blocks")}, ensure_ascii=False, sort_keys=True)
+                            if after != before:
+                                _write_article(b)
+                                _VHE["changed"] += 1
+                                _VHE["changes"].append({"slug": a["slug"][:50], "title_before": (a.get("title") or "")[:80], "title_after": (b.get("title") or "")[:80]})
+                        except Exception as e:
+                            _VHE["errors"] += 1
+                            log(f"vidsum validate-he {n}: {str(e)[:120]}")
+                finally:
+                    _VHE["running"] = False
+            threading.Thread(target=_go, daemon=True).start()
+        handler._json({"ok": True, **_VHE})
         return True
     if path == "/api/vidsum/admin/validation":               # admin: what the validation pass found and fixed on recently written articles
         user = current_user(handler)
