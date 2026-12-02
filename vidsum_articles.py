@@ -3895,6 +3895,42 @@ def handle_get(handler, path, qs):
                                        if signed else []),
                        "limit": MAX_USER_SOURCES, "verticals": TOPICS, "languages": LANGS, "sources": sources_view(user, not show_il(handler, qs, user))})
         return True
+    if path == "/api/vidsum/admin/stt-windows":              # admin experiment: the production windowed Gemini transcription of one episode, stored beside (never over) the live transcript
+        user = current_user(handler)
+        if not (user and user.get("admin")):
+            handler._json({"error": "not found"}, 404)
+            return True
+        vid = (qs.get("vid") or [""])[0]
+        if not re.fullmatch(r"[\w-]{11}", vid):
+            handler._json({"error": "bad vid"}, 400)
+            return True
+        fp = os.path.join(multiuser.DATA_DIR, f"stt_windows_{vid}.json")
+        if (qs.get("run") or [""])[0] == "1":
+            job = _load_jobs().get(vid)
+            if not job or not job.get("audio"):
+                handler._json({"error": "no such podcast job"}, 404)
+                return True
+            def work():
+                t0 = time.time()
+                try:
+                    import podstt
+                    r = podstt.transcribe(vid, job)
+                    out = {"status": "done", "seconds": round(time.time() - t0), "transcript": r["transcript"]}
+                except Exception as e:
+                    out = {"status": "failed", "error": _scrub(str(e))[:300], "seconds": round(time.time() - t0)}
+                with open(fp, "w", encoding="utf-8") as f:
+                    json.dump(out, f, ensure_ascii=False)
+            if os.path.exists(fp):
+                os.remove(fp)
+            threading.Thread(target=work, daemon=True).start()
+            handler._json({"ok": True, "started": vid})
+            return True
+        try:
+            with open(fp, encoding="utf-8") as f:
+                handler._json({"ok": True, **json.load(f)})
+        except OSError:
+            handler._json({"ok": True, "status": "running or not started"})
+        return True
     if path == "/api/vidsum/admin/stt-compare":
         import stt_test
         return stt_test.handle_get(handler, qs)
