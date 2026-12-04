@@ -4233,6 +4233,25 @@ def handle_get(handler, path, qs):
         rv = _load_reel_reviews()
         handler._json({"ok": True, "reviews": {k: v for k, v in rv.items() if not sl or k.startswith(sl + ":")}})
         return True
+    if path == "/api/vidsum/admin/set-title":               # admin: replace one article's Hebrew title (slug=, title=, run=1); the old title is logged
+        user = current_user(handler)
+        if not (user and user.get("admin")):
+            handler._json({"error": "forbidden"}, 403)
+            return True
+        slug = (qs.get("slug") or [""])[0]
+        title = ((qs.get("title") or [""])[0]).strip()
+        fp = os.path.join(ART_DIR, os.path.basename(slug) + ".json")
+        if not slug or not title or len(title) > 140 or not os.path.exists(fp):
+            handler._json({"error": "bad slug or title"}, 400)
+            return True
+        with open(fp, encoding="utf-8") as f:
+            a = json.load(f)
+        if (qs.get("run") or [""])[0] == "1":
+            log(f"vidsum set-title {slug[:40]}: {a.get('title')!r} -> {title!r}")
+            a["title"] = title
+            _write_article(a)
+        handler._json({"ok": True, "before": a.get("title"), "after": title, "applied": (qs.get("run") or [""])[0] == "1"})
+        return True
     if path == "/api/vidsum/admin/validate-he":             # admin: run the Hebrew validation pass over existing articles (day=YYYY-MM-DD, source=transcript source, run=1 starts)
         user = current_user(handler)
         if not (user and user.get("admin")):

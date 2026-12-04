@@ -128,6 +128,16 @@ def _apply(art, old, new):
     return done
 
 
+def _diff(snap, art):
+    """[{field, before, after}] for every text field the pass changed (kept in the log so changes can be reviewed)"""
+    now = dict(_all_fields(art))
+    out = []
+    for k, v in now.items():
+        if snap.get(k) is not None and snap[k] != v:
+            out.append({"field": k, "before": snap[k][:400], "after": v[:400]})
+    return out[:25]
+
+
 def _gemini_check(prompt):
     """One small JSON call to Gemini Flash (a different model than the DeepSeek writer). Own request, not va._gemini: that one holds the global
     lock and the long pacing gap meant for big audio requests, which would stall podcast transcription."""
@@ -162,6 +172,7 @@ def _check(prompt, rec):
 def validate_article(art, transcript, vid="", description=""):
     """-> the article, repaired in place where it is safe. Never raises."""
     rec = {"t": time.strftime("%Y-%m-%d %H:%M:%S"), "vid": vid, "title": (art.get("title") or "")[:80]}
+    snap = dict(_all_fields(art))
     try:
         n_dash = 0
         for name in ("title", "standfirst", "lead"):
@@ -213,6 +224,7 @@ def validate_article(art, transcript, vid="", description=""):
             rec["claims"] = _claims_check(art, transcript, description)
     except Exception as e:
         rec["error"] = str(e)[:200]
+    rec["changes"] = _diff(snap, art)
     try:
         with open(LOG_PATH, "a", encoding="utf-8") as f:
             f.write(json.dumps(rec, ensure_ascii=False) + "\n")
@@ -263,6 +275,7 @@ def validate_hebrew(art, vid=""):
     """The Hebrew text of an article: no dashes, no Arabic/Cyrillic/CJK/Hangul characters inside Hebrew sentences (a name that is part of the source channel
     or title is allowed), title at most MAX_TITLE characters. Gemini Flash repairs what it finds with minimal replacements. Never raises."""
     rec = {"t": time.strftime("%Y-%m-%d %H:%M:%S"), "vid": vid, "kind": "he", "title": (art.get("title") or "")[:80]}
+    snap = dict(_all_fields(art))
     try:
         for name in ("title", "standfirst", "lead"):
             if isinstance(art.get(name), str):
@@ -299,6 +312,7 @@ def validate_hebrew(art, vid=""):
                                  if isinstance(r, dict) and _apply(art, r.get("old"), clean_text(r.get("new"))))
     except Exception as e:
         rec["error"] = str(e)[:200]
+    rec["changes"] = _diff(snap, art)
     try:
         with open(LOG_PATH, "a", encoding="utf-8") as f:
             f.write(json.dumps(rec, ensure_ascii=False) + "\n")
