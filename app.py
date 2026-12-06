@@ -17,6 +17,7 @@ from collections import Counter
 from http.server import ThreadingHTTPServer, SimpleHTTPRequestHandler
 import multiuser
 import traffic
+import bandwidth
 import cands
 import vidsum_articles
 import geo_suites
@@ -909,6 +910,30 @@ class Handler(SimpleHTTPRequestHandler):
 
     def log_message(self, *a):
         pass
+
+    def handle_one_request(self):
+        """Count the bytes each request sends (bandwidth.py): the response body goes through self.wfile, so wrap it for the duration of one request."""
+        class _Count:
+            def __init__(s, w):
+                s._w, s.n = w, 0
+
+            def write(s, b):
+                s.n += len(b)
+                return s._w.write(b)
+
+            def __getattr__(s, k):
+                return getattr(s._w, k)
+        real = self.wfile
+        cw = self.wfile = _Count(real)
+        try:
+            super().handle_one_request()
+        finally:
+            self.wfile = real
+            try:
+                bandwidth.add((self.headers.get("Host") or "").split(":")[0].lower() if getattr(self, "headers", None) else "",
+                              getattr(self, "path", "") or "", cw.n, traffic.is_bot_ua((self.headers.get("User-Agent") or "") if getattr(self, "headers", None) else ""))
+            except Exception:
+                pass
 
     def translate_path(self, path):
         # /videos/* is served from the persistent disk, not the repo.

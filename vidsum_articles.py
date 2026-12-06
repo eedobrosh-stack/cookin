@@ -4354,6 +4354,14 @@ def handle_get(handler, path, qs):
             threading.Thread(target=_go, daemon=True).start()
         handler._json({"ok": True, **_VHE})
         return True
+    if path == "/api/vidsum/admin/bandwidth":               # admin: outbound bytes per day and per route group (Render bandwidth warning: what is serving it?)
+        user = current_user(handler)
+        if not (user and user.get("admin")):
+            handler._json({"error": "forbidden"}, 403)
+        else:
+            import bandwidth
+            handler._json(bandwidth.report(int((qs.get("days") or ["31"])[0] or 31)))
+        return True
     if path == "/api/vidsum/admin/validation":               # admin: what the validation pass found and fixed on recently written articles
         user = current_user(handler)
         if not (user and user.get("admin")):
