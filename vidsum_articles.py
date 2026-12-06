@@ -478,6 +478,44 @@ def _write_article(a):
     os.replace(tmp, os.path.join(ART_DIR, a["slug"] + ".json"))
 
 
+_NOREEL = {"t": 0.0, "ids": set(), "names": set()}
+
+
+def no_reels(a):
+    """True when the article's source has reels switched off (its content is tied to a moment in time, e.g. daily market commentary):
+    no reels are cut for it and stored ones are never shown. Source flag `no_reels`, read at most once a minute."""
+    if time.time() - _NOREEL["t"] > 60:
+        chs = [c for c in _load_ch()["channels"] if c.get("no_reels")]
+        _NOREEL.update(t=time.time(), ids={c["id"] for c in chs}, names={(c.get("name") or "").strip() for c in chs} - {""})
+    return bool(_NOREEL["ids"]) and (a.get("source_id") in _NOREEL["ids"] or (a.get("channel") or "").strip() in _NOREEL["names"])
+
+
+def purge_reels(source_id):
+    """Delete the stored reels of every article of one source (a copy goes to vidsum_reels_removed.jsonl). -> number of articles changed"""
+    ch = next((c for c in _load_ch()["channels"] if c["id"] == source_id), None)
+    name = ((ch or {}).get("name") or "").strip()
+    slugs = [a["slug"] for a in _article_index() if a.get("reels") and (a.get("source_id") == source_id or (name and (a.get("channel") or "").strip() == name))]
+    n = 0
+    for sl in slugs:
+        try:
+            with LOCK:
+                with open(os.path.join(ART_DIR, sl + ".json"), encoding="utf-8") as f:
+                    a = json.load(f)
+                if not a.get("reels"):
+                    continue
+                with open(os.path.join(multiuser.DATA_DIR, "vidsum_reels_removed.jsonl"), "a", encoding="utf-8") as f:
+                    f.write(json.dumps({"slug": sl, "at": time.strftime("%Y-%m-%d %H:%M:%S"), "reels": a["reels"], "reels_at": a.get("reels_at"),
+                                        "reels_audio": a.get("reels_audio")}, ensure_ascii=False) + "\n")
+                for k in ("reels", "reels_at", "reels_audio"):
+                    a.pop(k, None)
+                _write_article(a)
+            n += 1
+        except Exception as ex:
+            log(f"purge reels failed for {sl[:40]}: {str(ex)[:120]}")
+    log(f"reels purged for source {source_id}: {n} articles")
+    return n
+
+
 def backfill_topics(limit=12, redo=False, only=None):
     """Existing articles: ask the model (text-only) for ONE primary section (what the episode is mostly about) and at most one
     secondary. redo=True re-judges articles classified under the older rules too (marker topics_v == 3)."""
@@ -3162,7 +3200,7 @@ def sources_view(viewer=None, hide_he=False):
         out.append({"id": c["id"], "name": c["name"], "language": c["language"], "url": c["url"],
                     "vertical": c["vertical"], "added": c.get("added", ""), "pending": c["id"].startswith("pending-"),
                     "daily": c.get("cadence") == "daily", "pub_days": c.get("pub_days") or [], "owner_id": owner, "owner_label": label, "mine": bool(viewer and owner and owner == viewer.get("id")),
-                    "plus": plus.get(c["id"], 0), "base": owner is None, "kind": c.get("kind") or "yt", "no_headline": bool(c.get("no_headline")), "can_edit": _can_edit_source(c, viewer)})
+                    "plus": plus.get(c["id"], 0), "base": owner is None, "kind": c.get("kind") or "yt", "no_headline": bool(c.get("no_headline")), "no_reels": bool(c.get("no_reels")), "can_edit": _can_edit_source(c, viewer)})
     return out
 
 
@@ -3863,7 +3901,7 @@ def handle_get(handler, path, qs):
             rows = []
             for a in _article_index():
                 rv = vidsum_render.reel_vid(a)
-                if not rv or a.get("reels") or (a.get("created") or "") < since:
+                if not rv or a.get("reels") or (a.get("created") or "") < since or no_reels(a):
                     continue
                 rows.append({"slug": a["slug"], "vid": rv, "tvid": a.get("vid") or rv, "created": a.get("created"),
                              "has_units": os.path.exists(os.path.join(TR_DIR, rv + ".units.json"))})
@@ -5005,6 +5043,11 @@ def handle_post(handler, path, req):
                             c["name"] = req["name"].strip()[:120]
                         if "no_headline" in req and user.get("admin"):
                             c["no_headline"] = bool(req["no_headline"])
+                        if "no_reels" in req and user.get("admin"):
+                            c["no_reels"] = bool(req["no_reels"])
+                            _NOREEL["t"] = 0.0
+                            if c["no_reels"]:             # waits for this lock, then removes the source's stored reels
+                                threading.Thread(target=purge_reels, args=(c["id"],), daemon=True).start()
                     _save_ch(d)
             else:
                 return False

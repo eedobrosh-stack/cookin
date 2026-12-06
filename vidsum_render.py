@@ -228,6 +228,9 @@ def reel_media(a):
     """What an article's reels play from: {"vid": youtube id} | {"vid": "", "au": audio file url, "img": cover} (audio reels of a podcast with no video) | None."""
     if not a.get("reels"):
         return None
+    import vidsum_articles
+    if vidsum_articles.no_reels(a):               # time-bound sources (market commentary): no reels, even stored ones
+        return None
     v = reel_vid(a)
     if v:
         return {"vid": v}

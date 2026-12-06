@@ -375,6 +375,8 @@ def reels(slug):
         _BUSY.add(slug)
     try:
         a = _full_article(slug)
+        if va.no_reels(a):
+            return False, "reels are switched off for this source"
         units = _load_units(ukey(a))
         if not units:
             return False, "no word-timed units uploaded for this video"
@@ -526,7 +528,7 @@ def units_once(limit=3):
     if time.time() < _YT_COOL["until"]:
         return 0
     todo = [a for a in va._article_index() if rvid(a) and not a.get("reels")
-            and (a.get("created") or "") >= since]
+            and (a.get("created") or "") >= since and not va.no_reels(a)]
     todo.sort(key=lambda a: a.get("created") or "", reverse=True)
     n = 0
     for a in todo:
@@ -690,7 +692,7 @@ def audio_once(limit=1):
     """One pass: recent podcast episodes without a video version and without reels get audio reels. -> number handled."""
     since = time.strftime("%Y-%m-%d", time.localtime(time.time() - 21 * 86400))
     todo = [a for a in va._article_index() if a.get("kind") == "rss" and not rvid(a) and a.get("audio") and not a.get("reels")
-            and (a.get("created") or "") >= since and (a.get("_min") or 0) <= 180]
+            and (a.get("created") or "") >= since and (a.get("_min") or 0) <= 180 and not va.no_reels(a)]
     todo.sort(key=lambda a: a.get("created") or "", reverse=True)
     n = 0
     for a in todo:
@@ -1079,8 +1081,8 @@ def article_player_html(a, lang="he", r=0):
     rdata = json.dumps({"slug": a["slug"], "sid": va.pawed_bm.short_id(a["slug"]), "vid": rvid(a), "au": rmedia(a).get("au", ""), "img": rmedia(a).get("img", ""), "lang": lang, "channel": ch, "title": nd((a.get("title") if he else ((a.get("en") or {}).get("title") or a.get("title"))) or ""),
                         "clips": [{"s": a["reels"][i].get("ps", a["reels"][i]["cs"]), "e": a["reels"][i].get("pe", a["reels"][i]["ce"] + 2), "t": ms[k]["t"]} for k, i in enumerate(picks)]},
                        ensure_ascii=False).replace("</", "<\\/")
-    auto = '<script>(function(){var m=location.search.match(/[?&]r=(\\d+)/)||location.pathname.match(/^\\/r\\/[0-9a-z]{8}\\/(\\d+)/);if(m&&window.pawedOpenReel)setTimeout(function(){window.pawedOpenReel(Math.max(0,(+m[1]||1)-1))},400)})();</script>'
-    blk = (f'<script>window.PAWED_R={rdata};</script><script src="/vidsum/reelviewer.js?v=11"></script>' + auto) + (f'<section id="pawed-moments" style="margin:0 0 26px"><h4 style="margin:0 0 8px;font-size:14px;color:#6d3fc9">{H.escape(head)}</h4>'
+    auto = '<script>(function(){var m=location.search.match(/[?&]r=(\\d+)/)||location.pathname.match(/^\\/r\\/[0-9a-z]{8}\\/(\\d+)/);if(m&&window.pawedOpenReel)setTimeout(function(){window.pawedOpenReel(Math.max(0,(+m[1]||1)-1),undefined,/[?&]only=1(&|$)/.test(location.search))},400)})();</script>'
+    blk = (f'<script>window.PAWED_R={rdata};</script><script src="/vidsum/reelviewer.js?v=12"></script>' + auto) + (f'<section id="pawed-moments" style="margin:0 0 26px"><h4 style="margin:0 0 8px;font-size:14px;color:#6d3fc9">{H.escape(head)}</h4>'
            f'<iframe id="pawed-mo-f" src="{H.escape(u)}" title="{H.escape(head)}" allow="autoplay; encrypted-media; fullscreen" '
            'style="width:100%;height:420px;border:0;display:block"></iframe>'
            '<script>(function(){var f=document.getElementById("pawed-mo-f");addEventListener("message",function(m){if(m.source!==f.contentWindow||!m.data)return;'
