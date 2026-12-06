@@ -3865,7 +3865,7 @@ def handle_get(handler, path, qs):
                 rv = vidsum_render.reel_vid(a)
                 if not rv or a.get("reels") or (a.get("created") or "") < since:
                     continue
-                rows.append({"slug": a["slug"], "vid": rv, "created": a.get("created"),
+                rows.append({"slug": a["slug"], "vid": rv, "tvid": a.get("vid") or rv, "created": a.get("created"),
                              "has_units": os.path.exists(os.path.join(TR_DIR, rv + ".units.json"))})
             rows.sort(key=lambda r: r["created"] or "", reverse=True)
             handler._json({"ok": True, "todo": rows[:20]})

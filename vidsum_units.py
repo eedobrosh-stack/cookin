@@ -131,3 +131,76 @@ def main(vids):
 
 if __name__ == "__main__":
     main(sys.argv[1:])
+
+
+# ---- fallback when YouTube has no caption track: units from OUR stored transcript (timed blocks), edges snapped to real pauses in the audio ----
+def units_from_transcript(text):
+    """-> [{i,s,e,t,turn}] from "[mm:ss] text" blocks: each block is split into sentence-sized chunks, timed in proportion to their length (approximate edges)."""
+    blocks = []
+    for line in (text or "").splitlines():
+        m = re.match(r"\s*\[(?:(\d+):)?(\d+):(\d+)\]\s*(.*)", line)
+        if m:
+            h, mi, se, t = m.groups()
+            blocks.append((int(h or 0) * 3600 + int(mi) * 60 + int(se), t))
+    if len(blocks) < 6:
+        return []
+    units = []
+    for k, (t0, tx) in enumerate(blocks):
+        t1 = blocks[k + 1][0] if k + 1 < len(blocks) else t0 + 30
+        t1 = min(t1 if t1 > t0 else t0 + 30, t0 + 90)
+        chunks = []
+        for sn in [x for x in re.split(r"(?<=[.!?…؟。])\s+", tx.strip()) if x]:
+            w = sn.split()
+            if len(w) > 13:
+                chunks += [" ".join(w[j:j + 10]) for j in range(0, len(w), 10)]
+            elif len(sn) > 40 or not chunks:
+                chunks.append(sn)
+            else:
+                chunks[-1] += " " + sn
+        tot = sum(len(c) for c in chunks) or 1
+        pos = t0
+        for c in chunks:
+            d = (t1 - t0) * len(c) / tot
+            units.append({"s": round(pos, 2), "e": round(pos + d, 2), "t": c, "turn": False})
+            pos += d
+    for i, u in enumerate(units):
+        u["i"] = i
+    return units
+
+
+def audio_silences(vid, outdir):
+    """Download the audio of a YouTube video (Mac) and return its pauses [(start, end)] of >= 0.3 s; [] when it cannot be done."""
+    exe = ["yt-dlp"] if shutil.which("yt-dlp") else [sys.executable, "-m", "yt_dlp"]
+    fp = os.path.join(outdir, "a.m4a")
+    try:
+        subprocess.run(exe + ["-q", "--no-warnings", "-f", "bestaudio[ext=m4a]/bestaudio", "-o", fp, "https://www.youtube.com/watch?v=" + vid],
+                       capture_output=True, timeout=900, check=True)
+        r = subprocess.run(["ffmpeg", "-nostats", "-hide_banner", "-i", fp, "-vn", "-af", "silencedetect=noise=-32dB:d=0.3", "-f", "null", "-"],
+                           capture_output=True, text=True, timeout=900)
+    except Exception:
+        return []
+    out, st = [], None
+    for ln in r.stderr.splitlines():
+        m = re.search(r"silence_start: ([\d.]+)", ln)
+        if m:
+            st = float(m.group(1))
+        m = re.search(r"silence_end: ([\d.]+)", ln)
+        if m and st is not None:
+            out.append((st, float(m.group(1))))
+            st = None
+    return out
+
+
+def snap_units(units, sil, reach=3.0):
+    """Move every boundary between two consecutive units to the middle of the nearest pause within `reach` seconds, so a cut lands in silence."""
+    if not sil or not units:
+        return units
+    mids = [(a + b) / 2 for a, b in sil]
+    for k in range(len(units) - 1):
+        b = units[k]["e"]
+        c = [(abs(m - b), m) for m in mids if abs(m - b) <= reach]
+        if c:
+            m = min(c)[1]
+            if units[k]["s"] + 0.5 < m < units[k + 1]["e"] - 0.5:
+                units[k]["e"] = units[k + 1]["s"] = round(m, 2)
+    return units
