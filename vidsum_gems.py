@@ -181,7 +181,7 @@ def _extract(slug):
             _BUSY.discard(slug)
 
 
-def summarize_reels(slug):
+def summarize_reels(slug, gemini=False):
     """Backfill the one-sentence summary (sum, sum_en) of every reel of an article that lacks it, in one call. -> (ok, message)"""
     try:
         a = _full_article(slug)
@@ -197,7 +197,11 @@ def summarize_reels(slug):
                   f"in {lang_name} (max 25 words) telling a stranger who has not heard the episode what the speaker says and why it matters. "
                   "State the claim, do not describe the clip ('in this clip' is not allowed). Use only what the text says: never add a name, number or fact that is not in it. No quotation marks.\n"
                   "Return JSON only: {\"items\": [{\"i\": <number>, \"sum\": \"...\", \"sum_en\": \"<same sentence in English>\"}]}\n\nCLIPS:\n" + items)
-        res, _tok, _stop = va._luna(prompt, max_tokens=8000)
+        if gemini:                                            # Gemini Flash by its own small request: does not wait in the shared Luna queue
+            import vidsum_validate as vv
+            res = vv._gemini_check(prompt)
+        else:
+            res, _tok, _stop = va._luna(prompt, max_tokens=8000)
         got = {int(x["i"]): x for x in (res.get("items") or []) if isinstance(x, dict) and str(x.get("i", "")).lstrip("-").isdigit()} if isinstance(res, dict) else {}
         if not got:
             return False, "no sentences returned"
@@ -214,6 +218,38 @@ def summarize_reels(slug):
     except Exception as e:
         va.log(f"vidsum reel summaries failed for {slug}: {va._scrub(str(e))[:200]}")
         return False, str(e)[:200]
+
+
+_RS = {"running": False, "done": 0, "total": 0, "errors": 0, "last": ""}
+
+
+def reel_sums_all():
+    """Worker: every article whose reels lack the one-sentence summary, newest first, one Gemini Flash call each (paced). Progress in _RS."""
+    if _RS["running"]:
+        return
+    _RS.update(running=True, done=0, total=0, errors=0, last="")
+    try:
+        todo = []
+        for a in sorted(va._article_index(), key=lambda a: a.get("created") or "", reverse=True):
+            if not a.get("reels"):
+                continue
+            try:
+                if any(not g.get("sum") for g in _full_article(a["slug"]).get("reels") or []):
+                    todo.append(a["slug"])
+            except Exception:
+                continue
+        _RS["total"] = len(todo)
+        for sl in todo:
+            for attempt in range(2):
+                ok, msg = summarize_reels(sl, gemini=True)
+                if ok:
+                    break
+                time.sleep(30)
+            _RS["done" if ok else "errors"] += 1
+            _RS["last"] = f"{sl[:40]}: {msg[:80]}"
+            time.sleep(4)
+    finally:
+        _RS["running"] = False
 
 
 def summarize(slug):

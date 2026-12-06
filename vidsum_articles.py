@@ -4354,6 +4354,17 @@ def handle_get(handler, path, qs):
             threading.Thread(target=_go, daemon=True).start()
         handler._json({"ok": True, **_VHE})
         return True
+    if path == "/api/vidsum/admin/reel-sums":                # admin: backfill the one-sentence summary of every reel with Gemini Flash (run=1 starts the worker; no run = progress)
+        user = current_user(handler)
+        if not (user and user.get("admin")):
+            handler._json({"error": "forbidden"}, 403)
+        else:
+            import vidsum_gems
+            if (qs.get("run") or [""])[0] == "1" and not vidsum_gems._RS["running"]:
+                threading.Thread(target=vidsum_gems.reel_sums_all, daemon=True).start()
+                time.sleep(0.3)
+            handler._json({"ok": True, **vidsum_gems._RS})
+        return True
     if path == "/api/vidsum/admin/bandwidth":               # admin: outbound bytes per day and per route group (Render bandwidth warning: what is serving it?)
         user = current_user(handler)
         if not (user and user.get("admin")):
