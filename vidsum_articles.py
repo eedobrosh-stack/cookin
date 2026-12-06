@@ -5096,8 +5096,18 @@ def handle_post(handler, path, req):
         if req.get("recent"):
             slugs = vidsum_gems.pending_recent(int(req.get("recent") or 5))
         if req.get("mode") == "rsum" and req.get("missing"):          # every article whose reels lack the one-sentence summary (newest first, up to 12 per call)
-            slugs = [a["slug"] for a in sorted(_article_index(), key=lambda a: a.get("created") or "", reverse=True)
-                     if a.get("reels") and any(not g.get("sum") for g in a["reels"])][:12]
+            slugs = []
+            for a in sorted(_article_index(), key=lambda a: a.get("created") or "", reverse=True):
+                if not a.get("reels"):
+                    continue
+                try:
+                    full = vidsum_gems._full_article(a["slug"])          # the index can lag behind a rewrite: judge by the stored article
+                except Exception:
+                    continue
+                if any(not g.get("sum") for g in full.get("reels") or []):
+                    slugs.append(a["slug"])
+                    if len(slugs) >= 12:
+                        break
         fn = {"sum": vidsum_gems.summarize, "reels": vidsum_gems.reels, "rsum": vidsum_gems.summarize_reels}.get(req.get("mode"), vidsum_gems.extract)
         def _run(ss):
             for sl in ss:
