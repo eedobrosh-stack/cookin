@@ -181,6 +181,41 @@ def _extract(slug):
             _BUSY.discard(slug)
 
 
+def summarize_reels(slug):
+    """Backfill the one-sentence summary (sum, sum_en) of every reel of an article that lacks it, in one call. -> (ok, message)"""
+    try:
+        a = _full_article(slug)
+        rs = a.get("reels") or []
+        todo = [i for i, g in enumerate(rs) if not g.get("sum")]
+        if not todo:
+            return True, "nothing to do"
+        al = va.audio_lang(a, None) or "he"
+        lang_name = va.LANG_NAMES.get(al, "Hebrew" if al == "he" else "English")
+        items = "\n".join(f"[{i}] ({_fmt(rs[i]['cs'])}, {rs[i]['k']}) {rs[i]['ex']}" for i in todo)
+        prompt = (f"Podcast: {a.get('channel') or ''}\nEpisode: {a.get('title') or ''}\n"
+                  "Below are verbatim clips from the episode (speech recognition, may contain word errors). For each, write ONE plain sentence "
+                  f"in {lang_name} (max 25 words) telling a stranger who has not heard the episode what the speaker says and why it matters. "
+                  "State the claim, do not describe the clip ('in this clip' is not allowed). Use only what the text says: never add a name, number or fact that is not in it. No quotation marks.\n"
+                  "Return JSON only: {\"items\": [{\"i\": <number>, \"sum\": \"...\", \"sum_en\": \"<same sentence in English>\"}]}\n\nCLIPS:\n" + items)
+        res, _tok, _stop = va._luna(prompt, max_tokens=8000)
+        got = {int(x["i"]): x for x in (res.get("items") or []) if isinstance(x, dict) and str(x.get("i", "")).lstrip("-").isdigit()} if isinstance(res, dict) else {}
+        if not got:
+            return False, "no sentences returned"
+        with va.LOCK:
+            cur = _full_article(slug)
+            n = 0
+            for i, x in got.items():
+                if 0 <= i < len(cur.get("reels") or []) and x.get("sum"):
+                    cur["reels"][i]["sum"] = str(x["sum"])[:260]
+                    cur["reels"][i]["sum_en"] = str(x.get("sum_en") or "")[:260]
+                    n += 1
+            va._write_article(cur)
+        return True, f"{n} of {len(todo)} reel sentences"
+    except Exception as e:
+        va.log(f"vidsum reel summaries failed for {slug}: {va._scrub(str(e))[:200]}")
+        return False, str(e)[:200]
+
+
 def summarize(slug):
     """Add the one sentence summary (sum, sum_en) to the gems of an article that lack it, in one call. -> (ok, message)"""
     ok, msg = _summarize(slug)
@@ -264,6 +299,7 @@ def _reel_prompt(title, channel, lang_name, units, n, last):
         f"- title: punchy headline of 4 to 9 words in {lang_name}; title_en: the same in English\n"
         "- kind: one of punchline | debate_exchange | blunt_claim | story | emotional | sharp_turn | insight\n"
         "- speaker_role: host | guest | caller | unknown\n- score: 1 to 10 (how much it makes a stranger want to hear more)\n- why: one English sentence\n"
+        f"- sum: ONE plain sentence in {lang_name} (max 25 words) telling a stranger who has not heard the episode what the speaker says and why it matters. State the claim, do not write 'in this clip'; add nothing that is not in the units. sum_en: the same sentence in English\n"
         "- risk: null, or one short English line if it is an accusation about a named person, sensitive, or easy to misread out of context.\n"
         "Never use the ASCII double quote inside a string value.\n\nUNITS:\n" + "\n".join(lines))
 
@@ -327,7 +363,8 @@ def _clean_reel(r, units):
             "t": str(r.get("title") or "")[:140], "te": str(r.get("title_en") or "")[:140], "k": kind, "role": str(r.get("role") or "claim"),
             "r": str(r.get("speaker_role") or "unknown"), "s": sc, "rk": round(sc + KIND_BONUS.get(kind, 0.0) + (0.3 if r.get("role") in ("conclusion", "bundle") else 0), 2),
             "why": str(r.get("why") or "")[:240], "u": [a, b], "ex": " ".join(units[j]["t"] for j in range(a, b + 1))[:500],
-            "risk": (str(r["risk"])[:200] if r.get("risk") else None)}
+            "risk": (str(r["risk"])[:200] if r.get("risk") else None),
+            "sum": str(r.get("sum") or "")[:260], "sum_en": str(r.get("sum_en") or "")[:260]}
 
 
 def reels(slug):

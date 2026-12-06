@@ -5095,7 +5095,7 @@ def handle_post(handler, path, req):
         slugs = [str(x) for x in (req.get("slugs") or ([req.get("slug")] if req.get("slug") else []))][:12]
         if req.get("recent"):
             slugs = vidsum_gems.pending_recent(int(req.get("recent") or 5))
-        fn = {"sum": vidsum_gems.summarize, "reels": vidsum_gems.reels}.get(req.get("mode"), vidsum_gems.extract)
+        fn = {"sum": vidsum_gems.summarize, "reels": vidsum_gems.reels, "rsum": vidsum_gems.summarize_reels}.get(req.get("mode"), vidsum_gems.extract)
         def _run(ss):
             for sl in ss:
                 res = fn(sl)
