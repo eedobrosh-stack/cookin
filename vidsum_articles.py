@@ -556,11 +556,32 @@ def _luna(prompt, max_tokens=24000):
     raise RuntimeError("luna kept returning invalid JSON: " + str(last))
 
 
+WRITER_RULES = (
+    "STRICT FACTUAL RULES: (1) Never fill a gap with a plausible guess. A name, role, employer, number, date, month, grade or title that the transcript or the video description does not state must not appear; if the speaker is unclear, say it is unclear or leave it out. "
+    "(2) Reported speech stays reported: never turn it into a first-person quote. A quote block holds only words the speaker actually said, and its ts must be a real timestamp from the transcript. "
+    "(3) Never copy a transcript timestamp or a time like 35:11 into the running text. "
+    "(4) Use one spelling per name through the whole article and keep a person's gender consistent. Transcribe a title, show or brand name as the speaker means it, never literally letter by letter. "
+    "(5) The headline makes ONE specific point (at most 100 characters); never a list of topics, even for a banter, compilation or entertainment show. "
+)
+
+
+def _glossary(channel, title=""):
+    """Canonical name spellings for a channel (vidsum_glossary.json: {substring of channel: [lines]}) -> prompt text or ''."""
+    try:
+        with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "vidsum_glossary.json"), encoding="utf-8") as f:
+            g = json.load(f)
+    except Exception:
+        return ""
+    hay = ((channel or "") + " " + (title or "")).lower()
+    lines = [l for k, v in g.items() if k.lower() in hay for l in v]
+    return ("Known names for this show (use exactly these spellings): " + "; ".join(lines) + ".\n") if lines else ""
+
+
 def _text_prompt(title, channel, dur, transcript, retry=False):
     p = _prompt(title, channel, dur, retry).replace("the attached YouTube video", "the video whose transcript is below")
     p = p.replace("Return only JSON matching the schema.", "")
     return (p + "\nThe transcript is auto-generated Hebrew speech recognition and contains word errors: infer the intended words "
-            "from context and fix obvious mistakes (names, numbers), never copy garbled text.\n"
+            "from context and fix obvious mistakes (names, numbers), never copy garbled text.\n" + WRITER_RULES + _glossary(channel, title) +
             "Return ONLY one valid JSON object, no markdown. Never use the ASCII double-quote character inside a string value (use ״ or single quotes instead), so the JSON stays valid. Shape:\n" + SCHEMA_HINT +
             "\n\nTRANSCRIPT (each line starts with its timestamp in brackets):\n" + transcript)
 
@@ -581,9 +602,8 @@ def _text_prompt_en(title, channel, dur, transcript, retry=False):
         p = p.replace(a, b)
     return (p + "\nWrite everything in English (names in their original English spelling). The topic and topics values must be copied EXACTLY, in Hebrew, from the allowed section list. "
             "The transcript is automatic speech recognition and contains word errors: infer the intended words from context and fix obvious mistakes "
-            "(names, numbers), never copy garbled text.\n"
-            "The title must be at most 100 characters. Use only facts the transcript or the video description supports: a role, an employer or a year that is not there must not appear.\n"
-            "Return ONLY one valid JSON object, no markdown. Never use the ASCII double-quote character inside a string value (use single quotes instead), so the JSON stays valid. Shape:\n" + SCHEMA_HINT
+            "(names, numbers), never copy garbled text.\n" + WRITER_RULES + _glossary(channel, title) +
+            "\nReturn ONLY one valid JSON object, no markdown. Never use the ASCII double-quote character inside a string value (use single quotes instead), so the JSON stays valid. Shape:\n" + SCHEMA_HINT
             + "\n\nTRANSCRIPT (each line starts with its timestamp in brackets):\n" + transcript)
 
 
