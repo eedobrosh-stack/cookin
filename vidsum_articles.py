@@ -5171,6 +5171,8 @@ def handle_post(handler, path, req):
                     if len(slugs) >= 12:
                         break
         fn = {"sum": vidsum_gems.summarize, "reels": vidsum_gems.reels, "rsum": vidsum_gems.summarize_reels}.get(req.get("mode"), vidsum_gems.extract)
+        if req.get("mode") == "reels" and req.get("gemini"):            # the Luna route is down or stalling: cut with Gemini Flash
+            fn = lambda sl: vidsum_gems.reels(sl, gemini=True)
         def _run(ss):
             for sl in ss:
                 res = fn(sl)

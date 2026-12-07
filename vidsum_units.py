@@ -95,20 +95,21 @@ def fetch_json3(vid, outdir, proxy=None):
     global LAST_ERR
     LAST_ERR = ""
     exe = ["yt-dlp"] if shutil.which("yt-dlp") else [sys.executable, "-m", "yt_dlp"]
-    cmd = exe + ["-q", "--no-warnings", "--skip-download", "--write-subs", "--write-auto-subs", "--sub-langs", "iw,he,en", "--sub-format", "json3",
-                 "--extractor-args", "youtube:player_client=android", "-o", os.path.join(outdir, "%(id)s")]
-    if proxy:
-        cmd += ["--proxy", proxy]
-    try:
-        p = subprocess.run(cmd + ["https://www.youtube.com/watch?v=" + vid], check=False, capture_output=True, text=True, timeout=120)
-        LAST_ERR = (p.stderr or "").strip()[-300:].replace(proxy or "\0", "<proxy>")
-    except subprocess.TimeoutExpired:
-        LAST_ERR = "yt-dlp timed out"
-        return None
-    for fn in sorted(os.listdir(outdir)):
-        if fn.startswith(vid + ".") and fn.endswith(".json3"):
-            with open(os.path.join(outdir, fn), encoding="utf-8") as f:
-                return json.load(f)
+    for client in ("android", "android_vr", "mweb"):          # YouTube refuses some videos on one client ("page needs to be reloaded") and serves them on another
+        cmd = exe + ["-q", "--no-warnings", "--skip-download", "--write-subs", "--write-auto-subs", "--sub-langs", "iw.*,he.*,en.*", "--sub-format", "json3",
+                     "--extractor-args", "youtube:player_client=" + client, "-o", os.path.join(outdir, "%(id)s")]
+        if proxy:
+            cmd += ["--proxy", proxy]
+        try:
+            p = subprocess.run(cmd + ["https://www.youtube.com/watch?v=" + vid], check=False, capture_output=True, text=True, timeout=120)
+            LAST_ERR = (p.stderr or "").strip()[-300:].replace(proxy or "\0", "<proxy>")
+        except subprocess.TimeoutExpired:
+            LAST_ERR = "yt-dlp timed out"
+            return None
+        for fn in sorted(os.listdir(outdir)):
+            if fn.startswith(vid + ".") and fn.endswith(".json3"):
+                with open(os.path.join(outdir, fn), encoding="utf-8") as f:
+                    return json.load(f)
     return None
 
 

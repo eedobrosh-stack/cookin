@@ -403,7 +403,7 @@ def _clean_reel(r, units):
             "sum": str(r.get("sum") or "")[:260], "sum_en": str(r.get("sum_en") or "")[:260]}
 
 
-def reels(slug):
+def reels(slug, gemini=False):
     """Generate and store the unit-cut reels of one article (needs the uploaded <vid>.units.json). -> (ok, message)"""
     with _LOCK:
         if slug in _BUSY:
@@ -433,11 +433,18 @@ def reels(slug):
                 wins.append(cur)
         allr, errs = [], []
         for i, w in enumerate(wins):
+            pr = _reel_prompt(a.get("title") or "", a.get("channel") or "", lang_name, w, 6, i == len(wins) - 1)
             try:
-                res, _tok, _stop = va._luna(_reel_prompt(a.get("title") or "", a.get("channel") or "", lang_name, w, 6, i == len(wins) - 1), max_tokens=24000)
+                if gemini:
+                    res = vidsum_validate._gemini_check(pr, 16000)
+                else:
+                    res, _tok, _stop = va._luna(pr, max_tokens=24000)
             except Exception as ex:
-                errs.append(f"window {i}: {va._scrub(str(ex))[:120]}")
-                continue
+                try:                                          # the other model when the first one is down or keeps failing
+                    res = vidsum_validate._gemini_check(pr, 16000) if not gemini else va._luna(pr, max_tokens=24000)[0]
+                except Exception as ex2:
+                    errs.append(f"window {i}: {va._scrub(str(ex))[:80]} / {va._scrub(str(ex2))[:80]}")
+                    continue
             for r in (res.get("reels") or []) if isinstance(res, dict) else []:
                 c = _clean_reel(r, units)
                 if c:
@@ -1118,7 +1125,7 @@ def article_player_html(a, lang="he", r=0, platform=""):
                         "clips": [{"s": a["reels"][i].get("ps", a["reels"][i]["cs"]), "e": a["reels"][i].get("pe", a["reels"][i]["ce"] + 2), "t": ms[k]["t"]} for k, i in enumerate(picks)]},
                        ensure_ascii=False).replace("</", "<\\/")
     auto = '<script>(function(){var m=location.search.match(/[?&]r=(\\d+)/)||location.pathname.match(/^\\/r\\/[0-9a-z]{8}\\/(\\d+)/);if(m&&window.pawedOpenReel)setTimeout(function(){window.pawedOpenReel(Math.max(0,(+m[1]||1)-1),undefined,/[?&]only=1(&|$)/.test(location.search))},400)})();</script>'
-    blk = (f'<script>window.PAWED_R={rdata};</script><script src="/vidsum/reelviewer.js?v=13"></script>' + auto) + (f'<section id="pawed-moments" style="margin:0 0 26px"><h4 style="margin:0 0 8px;font-size:14px;color:#6d3fc9">{H.escape(head)}</h4>'
+    blk = (f'<script>window.PAWED_R={rdata};</script><script src="/vidsum/reelviewer.js?v=14"></script>' + auto) + (f'<section id="pawed-moments" style="margin:0 0 26px"><h4 style="margin:0 0 8px;font-size:14px;color:#6d3fc9">{H.escape(head)}</h4>'
            f'<iframe id="pawed-mo-f" src="{H.escape(u)}" title="{H.escape(head)}" allow="autoplay; encrypted-media; fullscreen" '
            'style="width:100%;height:420px;border:0;display:block"></iframe>'
            '<script>(function(){var f=document.getElementById("pawed-mo-f");addEventListener("message",function(m){if(m.source!==f.contentWindow||!m.data)return;'

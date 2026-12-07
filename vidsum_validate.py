@@ -138,7 +138,7 @@ def _diff(snap, art):
     return out[:25]
 
 
-def _gemini_check(prompt):
+def _gemini_check(prompt, max_tokens=4000):
     """One small JSON call to Gemini Flash (a different model than the DeepSeek writer). Own request, not va._gemini: that one holds the global
     lock and the long pacing gap meant for big audio requests, which would stall podcast transcription."""
     import urllib.request
@@ -146,10 +146,10 @@ def _gemini_check(prompt):
     if not key:
         raise RuntimeError("no gemini key")
     body = {"contents": [{"role": "user", "parts": [{"text": prompt}]}],
-            "generationConfig": {"temperature": 0.1, "response_mime_type": "application/json", "maxOutputTokens": 4000}}
+            "generationConfig": {"temperature": 0.1, "response_mime_type": "application/json", "maxOutputTokens": max_tokens}}
     url = f"https://generativelanguage.googleapis.com/v1beta/models/{va.GEMINI_MODEL}:generateContent?key={key}"
     req = urllib.request.Request(url, data=json.dumps(body).encode(), headers={"Content-Type": "application/json"})
-    with urllib.request.urlopen(req, timeout=120) as r:
+    with urllib.request.urlopen(req, timeout=300 if max_tokens > 4000 else 120) as r:
         res = json.loads(r.read().decode())
     um = res.get("usageMetadata") or {}
     va._tok_log(va.GEMINI_MODEL, um.get("promptTokenCount", 0), um.get("candidatesTokenCount", 0))
