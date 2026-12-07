@@ -1509,7 +1509,7 @@ def render_article(a, lang="he", platform="", admin=False, reel_r=0):
         blk, ms = "", None
         try:
             import vidsum_gems
-            blk, ms = vidsum_gems.article_player_html(a, lang, reel_r)
+            blk, ms = vidsum_gems.article_player_html(a, lang, reel_r, platform)
         except Exception as e:
             log(f"article moments failed: {str(e)[:120]}")
         html = vidsum_render.render(a, news_items(), base="", disclaimer=a.get("disclaimer") or DISCLAIMER, lang=lang, platform=platform,
@@ -4268,7 +4268,7 @@ def handle_get(handler, path, qs):
                 out = vidsum_deck.reel_feed(cur, seen | {frm}, {i["slug"]: i for i in items if _ok(i)}, ul)
             except Exception as ex:
                 log(f"reelfeed failed: {_scrub(str(ex))[:160]}")
-        handler._json({"ok": True, "items": out})
+        handler._json({"ok": True, "items": out, "platform": viewer_platform(handler, user)})
         return True
     if path == "/api/vidsum/reelcaps":
         import vidsum_deck
