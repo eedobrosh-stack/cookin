@@ -432,23 +432,28 @@ def reels(slug, gemini=False):
             else:
                 wins.append(cur)
         allr, errs = [], []
-        for i, w in enumerate(wins):
+        va.log(f"reels {slug[:30]}: {len(wins)} window(s), {'gemini' if gemini else 'luna'}")
+
+        def _cut(iw):
+            i, w = iw
             pr = _reel_prompt(a.get("title") or "", a.get("channel") or "", lang_name, w, 6, i == len(wins) - 1)
             try:
-                if gemini:
-                    res = vidsum_validate._gemini_check(pr, 16000)
-                else:
-                    res, _tok, _stop = va._luna(pr, max_tokens=24000)
+                res = vidsum_validate._gemini_check(pr, 16000) if gemini else va._luna(pr, max_tokens=24000)[0]
             except Exception as ex:
                 try:                                          # the other model when the first one is down or keeps failing
-                    res = vidsum_validate._gemini_check(pr, 16000) if not gemini else va._luna(pr, max_tokens=24000)[0]
+                    res = va._luna(pr, max_tokens=24000)[0] if gemini else vidsum_validate._gemini_check(pr, 16000)
                 except Exception as ex2:
-                    errs.append(f"window {i}: {va._scrub(str(ex))[:80]} / {va._scrub(str(ex2))[:80]}")
-                    continue
-            for r in (res.get("reels") or []) if isinstance(res, dict) else []:
-                c = _clean_reel(r, units)
-                if c:
-                    allr.append(c)
+                    va.log(f"reels {slug[:30]} window {i} failed")
+                    return i, [], f"window {i}: {va._scrub(str(ex))[:80]} / {va._scrub(str(ex2))[:80]}"
+            out = [c for c in (_clean_reel(r, units) for r in ((res.get("reels") or []) if isinstance(res, dict) else [])) if c]
+            va.log(f"reels {slug[:30]} window {i + 1}/{len(wins)}: {len(out)} reels")
+            return i, out, ""
+        from concurrent.futures import ThreadPoolExecutor
+        with ThreadPoolExecutor(max_workers=(4 if gemini else 1)) as ex_pool:
+            for i, out, err in ex_pool.map(_cut, list(enumerate(wins))):
+                allr.extend(out)
+                if err:
+                    errs.append(err)
         if not allr:
             return False, "no reels: " + "; ".join(errs)[:300]
         keep = []
