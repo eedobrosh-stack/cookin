@@ -380,11 +380,35 @@ def _topics_view(langs, hide, strict):
     return {"taxonomy": taxonomy_json(), "topics": top_n, "subs": sub_n, "langs": lang_n}
 
 
-def pods_view(subs, langs=(), hide=(), per=4, strict=6):
-    return _cached(("p", tuple(subs), tuple(sorted(langs)), tuple(sorted(hide)), per, strict), lambda: _pods_view(subs, langs, hide, per, strict))
+def pods_view(subs, langs=(), hide=(), per=4, strict=6, countries=()):
+    return _cached(("p", tuple(subs), tuple(sorted(langs)), tuple(sorted(hide)), per, strict, tuple(sorted(countries))), lambda: _pods_view(subs, langs, hide, per, strict, countries))
 
 
-def _pods_view(subs, langs, hide, per, strict):
+def _geo(k, cat):
+    r = cat.get(k)
+    return [c.lower() for c in (r.get("geo_codes") or [])] if r else []
+
+
+def countries_view(subs, hide=(), strict=6):
+    """country code -> number of offerable podcasts charting there, over these sub-topics"""
+    return _cached(("c", tuple(subs), tuple(sorted(hide)), strict), lambda: _countries_view(subs, hide, strict))
+
+
+def _countries_view(subs, hide, strict):
+    d, pawed, cat = _load(), _pawed(), _cat_rows()
+    want, out, nogeo = set(subs), {}, 0
+    for k, v in d.items():
+        if not (want & set(v["subs"][:2])) or not _eligible(k, v, pawed, cat, set(), set(hide), strict):
+            continue
+        g = _geo(k, cat)
+        if not g:
+            nogeo += 1
+        for c in g:
+            out[c] = out.get(c, 0) + 1
+    return {"countries": out, "nogeo": nogeo}
+
+
+def _pods_view(subs, langs, hide, per, strict, countries=()):
     d, pawed, cat = _load(), _pawed(), _cat_rows()
     out = {}
     for s in subs:
@@ -396,13 +420,17 @@ def _pods_view(subs, langs, hide, per, strict):
             if not e:
                 continue
             where, r = e
+            g = _geo(k, cat)
+            if countries and g and not (set(g) & set(countries)):
+                continue
             first = 0 if v["subs"][0] == s else 1                           # a pod whose main sub-topic this is ranks above one that only touches it
             if where == "pawed":
-                rows.append(((0, first, -v["conf"]), {"where": "pawed", "id": r["id"], "name": r["name"], "language": r.get("language") or v.get("lang"), "image": r.get("image") or "", "hosts": []}))
+                rows.append(((0, first, -v["conf"]), {"where": "pawed", "id": r["id"], "name": r["name"], "language": r.get("language") or v.get("lang"), "image": r.get("image") or "", "hosts": [], "geo": g}))
             else:
-                rows.append(((1, first, -v["conf"], -r["score"]), {"where": "catalog", "id": r["id"], "name": r["name"], "language": r["language"], "image": r.get("image") or "", "hosts": (r.get("hosts") or [])[:2]}))
+                rows.append(((1, first, -v["conf"], -r["score"]), {"where": "catalog", "id": r["id"], "name": r["name"], "language": r["language"], "image": r.get("image") or "", "hosts": (r.get("hosts") or [])[:2], "geo": g}))
         rows.sort(key=lambda x: x[0])
-        out[s] = [x[1] for x in rows[:per]]
+        pw = [x[1] for x in rows if x[1]["where"] == "pawed"]                   # every Pawed source in the sub-topic, plus the best `per` new ones
+        out[s] = pw + [x[1] for x in rows if x[1]["where"] == "catalog"][:per]
     return out
 
 

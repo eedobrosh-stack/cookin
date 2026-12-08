@@ -3792,7 +3792,7 @@ def handle_get(handler, path, qs):
     if path in ("/vidsum/topics", "/vidsum/topics/"):                       # the beginners' topic picker
         _serve(handler, TOPICS_PAGE, default_lang(handler), _geo_preview(qs))
         return True
-    if path in ("/api/vidsum/topics", "/api/vidsum/topics/pods", "/api/vidsum/topics/others"):          # public: browse the taxonomy and its podcasts without signing in
+    if path in ("/api/vidsum/topics", "/api/vidsum/topics/pods", "/api/vidsum/topics/others", "/api/vidsum/topics/countries"):          # public: browse the taxonomy and its podcasts without signing in
         import pawed_topics
         user = current_user(handler)
         g = lambda k: [x for x in ((qs.get(k) or [""])[0]).split(",") if x]
@@ -3804,15 +3804,18 @@ def handle_get(handler, path, qs):
                    and pawed_topics.key_of(c["name"]) in known and pawed_topics.key_of(c["name"]) not in keep]
             handler._json({"ok": True, "hide": ids})
             return True
+        if path.endswith("/countries"):
+            handler._json(dict(ok=True, **pawed_topics.countries_view([x for x in g("subs") if x in pawed_topics.SUB_PARENT], hide)))
+            return True
         if path.endswith("/pods"):
-            subs = [x for x in g("subs") if x in pawed_topics.SUB_PARENT][:40]
+            subs = [x for x in g("subs") if x in pawed_topics.SUB_PARENT][:80]
             try:
-                per = max(1, min(12, int((qs.get("per") or ["4"])[0])))
+                per = max(1, min(20, int((qs.get("per") or ["4"])[0])))
             except ValueError:
                 per = 4
-            handler._json({"ok": True, "pods": pawed_topics.pods_view(subs, g("langs"), hide, per)})
+            handler._json({"ok": True, "pods": pawed_topics.pods_view(subs, g("langs"), hide, per, countries=[c.lower() for c in g("countries")])})
         else:
-            handler._json(dict(ok=True, **pawed_topics.topics_view(g("langs"), hide)))
+            handler._json(dict(ok=True, country=(viewer_country(handler) or "").lower(), **pawed_topics.topics_view(g("langs"), hide)))
         return True
     if path in ("/vidsum/charts", "/vidsum/charts/"):
         _serve(handler, CHARTS_PAGE, default_lang(handler), _geo_preview(qs))
