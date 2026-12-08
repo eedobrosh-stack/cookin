@@ -291,3 +291,78 @@ def stats():
             by_sub[s] = by_sub.get(s, 0) + 1
         basis[v["basis"]] = basis.get(v["basis"], 0) + 1
     return {"total": len(d), "basis": basis, "by_topic": by_topic, "by_sub": by_sub, "status": STATUS}
+
+
+# ------------------------------------------------------------------ views for the beginners' picker
+_IDX = {"src": None, "rows": {}}
+
+
+def _cat_rows():
+    import podscanner
+    pods = podscanner._catalog()
+    if _IDX["src"] is not pods:
+        _IDX["rows"] = {key_of(r["name"]): r for r in pods}
+        _IDX["src"] = pods
+    return _IDX["rows"]
+
+
+def _pawed():
+    """key -> source row of the Pawed roster (owner None) that has a stored classification target"""
+    return {key_of(c["name"]): c for c in va._load_ch()["channels"] if c.get("owner_id") is None and not c["id"].startswith("pending-")}
+
+
+def _eligible(k, v, pawed, cat, langs, hide, strict):
+    """-> (where, row) when the podcast can be offered, else None"""
+    import podscanner
+    lang = v.get("lang") or ""
+    if lang in hide or (langs and lang not in langs):
+        return None
+    if k in pawed:
+        return "pawed", pawed[k]
+    r = cat.get(k)
+    if r and podscanner.catalog_quality(r, podscanner.quality_for(strict)) and not podscanner.existing_source_name(v["name"]):
+        return "catalog", r
+    return None
+
+
+def topics_view(langs=(), hide=(), strict=6):
+    d, pawed, cat = _load(), _pawed(), _cat_rows()
+    sub_n, top_n, lang_n = {}, {}, {}
+    for k, v in d.items():
+        e = _eligible(k, v, pawed, cat, set(langs), set(hide), strict)
+        if not e:
+            continue
+        if v.get("lang"):
+            lang_n[v["lang"]] = lang_n.get(v["lang"], 0) + 1
+        top_n.setdefault(v["topic"], {"pawed": 0, "catalog": 0})[e[0]] += 1
+        for s in v["subs"][:2]:
+            sub_n.setdefault(s, {"pawed": 0, "catalog": 0})[e[0]] += 1
+    return {"taxonomy": taxonomy_json(), "topics": top_n, "subs": sub_n, "langs": lang_n}
+
+
+def pods_view(subs, langs=(), hide=(), per=4, strict=6):
+    d, pawed, cat = _load(), _pawed(), _cat_rows()
+    out = {}
+    for s in subs:
+        rows = []
+        for k, v in d.items():
+            if s not in v["subs"][:2]:
+                continue
+            e = _eligible(k, v, pawed, cat, set(langs), set(hide), strict)
+            if not e:
+                continue
+            where, r = e
+            first = 0 if v["subs"][0] == s else 1                           # a pod whose main sub-topic this is ranks above one that only touches it
+            if where == "pawed":
+                rows.append(((0, first, -v["conf"]), {"where": "pawed", "id": r["id"], "name": r["name"], "language": r.get("language") or v.get("lang"), "image": r.get("image") or "", "hosts": []}))
+            else:
+                rows.append(((1, first, -v["conf"], -r["score"]), {"where": "catalog", "id": r["id"], "name": r["name"], "language": r["language"], "image": r.get("image") or "", "hosts": (r.get("hosts") or [])[:2]}))
+        rows.sort(key=lambda x: x[0])
+        out[s] = [x[1] for x in rows[:per]]
+    return out
+
+
+def topic_pod_keys(subs):
+    """keys of every classified podcast touching one of these sub-topics (primary or second sub)"""
+    want = set(subs)
+    return {k for k, v in _load().items() if want & set(v["subs"][:2])}

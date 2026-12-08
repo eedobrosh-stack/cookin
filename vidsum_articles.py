@@ -3154,6 +3154,7 @@ NEWS_PAGE = os.path.join(_ASSETS, "vidsum_news.html")
 V1_PAGE = os.path.join(_ASSETS, "vidsum_discover.html")
 SOURCES_PAGE = os.path.join(_ASSETS, "vidsum_sources.html")
 CHARTS_PAGE = os.path.join(_ASSETS, "vidsum_charts.html")
+TOPICS_PAGE = os.path.join(_ASSETS, "vidsum_topics.html")
 BOOKMARKS_PAGE = os.path.join(_ASSETS, "vidsum_bookmarks.html")
 STATS_PAGE = os.path.join(_ASSETS, "vidsum_stats.html")
 ERR_PAGE = os.path.join(_ASSETS, "vidsum_err.html")
@@ -3787,6 +3788,31 @@ def handle_get(handler, path, qs):
         return True
     if path in ("/vidsum/sources", "/vidsum/sources/"):
         _serve(handler, SOURCES_PAGE, default_lang(handler), _geo_preview(qs))
+        return True
+    if path in ("/vidsum/topics", "/vidsum/topics/"):                       # the beginners' topic picker
+        _serve(handler, TOPICS_PAGE, default_lang(handler), _geo_preview(qs))
+        return True
+    if path in ("/api/vidsum/topics", "/api/vidsum/topics/pods", "/api/vidsum/topics/others"):          # public: browse the taxonomy and its podcasts without signing in
+        import pawed_topics
+        user = current_user(handler)
+        g = lambda k: [x for x in ((qs.get(k) or [""])[0]).split(",") if x]
+        hide = () if show_il(handler, qs, user) else ("he",)
+        if path.endswith("/others"):                                          # Pawed sources outside the chosen sub-topics (unclassified ones are kept)
+            keep = pawed_topics.topic_pod_keys([x for x in g("subs") if x in pawed_topics.SUB_PARENT])
+            known = set(pawed_topics._load())
+            ids = [c["id"] for c in _load_ch()["channels"] if c.get("owner_id") is None and not c["id"].startswith("pending-")
+                   and pawed_topics.key_of(c["name"]) in known and pawed_topics.key_of(c["name"]) not in keep]
+            handler._json({"ok": True, "hide": ids})
+            return True
+        if path.endswith("/pods"):
+            subs = [x for x in g("subs") if x in pawed_topics.SUB_PARENT][:40]
+            try:
+                per = max(1, min(12, int((qs.get("per") or ["4"])[0])))
+            except ValueError:
+                per = 4
+            handler._json({"ok": True, "pods": pawed_topics.pods_view(subs, g("langs"), hide, per)})
+        else:
+            handler._json(dict(ok=True, **pawed_topics.topics_view(g("langs"), hide)))
         return True
     if path in ("/vidsum/charts", "/vidsum/charts/"):
         _serve(handler, CHARTS_PAGE, default_lang(handler), _geo_preview(qs))
