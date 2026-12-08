@@ -970,6 +970,10 @@ def retry_sweep():
         j0 = _load_jobs().get(vid) or {}
         if j0.get("status") not in ("failed", "no_captions"):
             continue
+        have = _find_by_vid(vid)
+        if have:                                                # an article already exists (made by another path): the job is done, stop retrying
+            _set_job(vid, status="done", slug=have["slug"], error="")
+            continue
         ttl, ch_name = j0.get("title") or "", j0.get("channel") or ""
         if not ttl and j0.get("kind") != "rss":
             ttl, au = _oembed(vid)                              # a deleted video has no title: nothing to compare, retry as usual
