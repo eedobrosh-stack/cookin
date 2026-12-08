@@ -311,6 +311,42 @@ def _pawed():
     return {key_of(c["name"]): c for c in va._load_ch()["channels"] if c.get("owner_id") is None and not c["id"].startswith("pending-")}
 
 
+_NAMES = {"t": 0, "list": []}
+_Q = {}
+
+
+def _quality(strict):
+    if strict not in _Q:
+        import podscanner
+        _Q[strict] = podscanner.quality_for(strict)
+    return _Q[strict]
+
+
+def _taken(name):
+    """True when a Pawed source already has this podcast's name (either contains the other). Source names are normalised once a minute, not per call."""
+    import podscanner
+    if time.time() - _NAMES["t"] > 60:
+        _NAMES["list"] = [n for n in (podscanner._nname(c.get("name")) for c in va._load_ch()["channels"]) if n]
+        _NAMES["t"] = time.time()
+    k = podscanner._nname(name)
+    return len(k) >= 3 and any(o in k or k in o for o in _NAMES["list"])
+
+
+def _cached(key, fn):
+    now = time.time()
+    hit = _VIEW.get(key)
+    if hit and now - hit[0] < 120:
+        return hit[1]
+    out = fn()
+    if len(_VIEW) > 200:
+        _VIEW.clear()
+    _VIEW[key] = (now, out)
+    return out
+
+
+_VIEW = {}
+
+
 def _eligible(k, v, pawed, cat, langs, hide, strict):
     """-> (where, row) when the podcast can be offered, else None"""
     import podscanner
@@ -320,12 +356,16 @@ def _eligible(k, v, pawed, cat, langs, hide, strict):
     if k in pawed:
         return "pawed", pawed[k]
     r = cat.get(k)
-    if r and podscanner.catalog_quality(r, podscanner.quality_for(strict)) and not podscanner.existing_source_name(v["name"]):
+    if r and podscanner.catalog_quality(r, _quality(strict)) and not _taken(v["name"]):
         return "catalog", r
     return None
 
 
 def topics_view(langs=(), hide=(), strict=6):
+    return _cached(("t", tuple(sorted(langs)), tuple(sorted(hide)), strict), lambda: _topics_view(langs, hide, strict))
+
+
+def _topics_view(langs, hide, strict):
     d, pawed, cat = _load(), _pawed(), _cat_rows()
     sub_n, top_n, lang_n = {}, {}, {}
     for k, v in d.items():
@@ -341,6 +381,10 @@ def topics_view(langs=(), hide=(), strict=6):
 
 
 def pods_view(subs, langs=(), hide=(), per=4, strict=6):
+    return _cached(("p", tuple(subs), tuple(sorted(langs)), tuple(sorted(hide)), per, strict), lambda: _pods_view(subs, langs, hide, per, strict))
+
+
+def _pods_view(subs, langs, hide, per, strict):
     d, pawed, cat = _load(), _pawed(), _cat_rows()
     out = {}
     for s in subs:
