@@ -3928,6 +3928,14 @@ def handle_get(handler, path, qs):
             else:
                 handler._json({"ok": True, "auto": vidsum_gems.GEMS_AUTO, "busy": sorted(vidsum_gems._BUSY), "pending_recent": vidsum_gems.pending_recent(20)})
         return True
+    if path == "/api/vidsum/admin/pod-topics":
+        user = current_user(handler)
+        if not (user and user.get("admin")):
+            handler._json({"error": "forbidden"}, 403)
+        else:
+            import pawed_topics
+            handler._json(dict(ok=True, **pawed_topics.stats()))
+        return True
     if path == "/api/vidsum/admin/stats":
         user = current_user(handler)
         if not (user and user.get("admin")):
@@ -5151,6 +5159,15 @@ def handle_post(handler, path, req):
         with open(os.path.join(TR_DIR, vid + ".units.json"), "w", encoding="utf-8") as f:
             json.dump(clean, f, ensure_ascii=False)
         handler._json({"ok": True, "units": len(clean)})
+        return True
+    if path == "/api/vidsum/admin/pod-topics":            # admin: classify podcasts into the topics taxonomy (background)
+        user = current_user(handler)
+        if not (user and user.get("admin")):
+            handler._json({"error": "forbidden"}, 403)
+            return True
+        import pawed_topics
+        kw = {"redo": bool(req.get("redo"))} if req.get("mode") == "sources" else {"limit": req.get("limit")}
+        handler._json({"ok": True, "started": pawed_topics.start("sources" if req.get("mode") == "sources" else "catalog", **kw)})
         return True
     if path == "/api/vidsum/admin/gems":                  # admin: generate the Golden moments of an article (runs in the background, minutes for long episodes)
         user = current_user(handler)
