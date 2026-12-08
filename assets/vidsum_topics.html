@@ -105,7 +105,7 @@ var S={
  c1:"המשך",c2:"הצגת הפודקאסטים",c3:"יצירת הרשימה",
  topicsSel:"נושאים",subsSel:"תתי-נושאים",countriesSel:"מדינות",selPods:"נבחרו",newPods:"חדשים",limit:"עד 40 חדשים",
  onPawed:"ב-Pawed",add:"חדש",noPods:"לא נמצאו פודקאסטים. נסו מדינות נוספות.",loading:"טוען...",
- only:"הציגו לי בדף הבית רק את הרשימה הזאת",onlyHint:"אפשר להחזיר בכל עת בדף המקורות.",signin:"כדי ליצור את הרשימה צריך להתחבר עם גוגל.",signbtn:"התחברות",
+ only:"הציגו לי בדף הבית רק את הרשימה הזאת",onlyHint:"אפשר להחזיר בכל עת בדף המקורות.",signin:"הבחירה נשמרת במכשיר הזה. התחברות עם גוגל (לא חובה) תשמור אותה בין מכשירים ותוסיף את הפודקאסטים החדשים לחשבון שלכם.",signbtn:"התחברות",doneLocal:"הרשימה נשמרה במכשיר הזה.",pendingN:"פודקאסטים חדשים ימתינו להתחברות עם גוגל.",
  doneT:"הרשימה מוכנה",doneS:"הפודקאסטים נוספו למקורות שלכם.",toFeed:"לדף הבית",added:"נוספו",skipped:"דולגו",saving:"יוצר..."},
  en:{k1:"01 · Topics",t1:"What are you into?",s1:"Pick topics. Every sub-topic comes pre-selected; remove the ones you don't want.",
  subsFor:"Sub-topics",allOn:"All",allOff:"None",podcasts:"podcasts",
@@ -114,7 +114,7 @@ var S={
  c1:"Continue",c2:"Show my podcasts",c3:"Create my roster",
  topicsSel:"topics",subsSel:"sub-topics",countriesSel:"countries",selPods:"selected",newPods:"new",limit:"max 40 new",
  onPawed:"On Pawed",add:"New",noPods:"No podcasts found. Try more countries.",loading:"Loading...",
- only:"Show only this roster on my home page",onlyHint:"You can undo this any time on the Sources page.",signin:"Sign in with Google to create your roster.",signbtn:"Sign in",
+ only:"Show only this roster on my home page",onlyHint:"You can undo this any time on the Sources page.",signin:"Your picks are kept on this device. Signing in with Google is optional: it keeps them across devices and adds the new podcasts to your account.",signbtn:"Sign in",doneLocal:"Your roster is saved on this device.",pendingN:"new podcasts wait for a Google sign-in.",
  doneT:"Roster created",doneS:"The podcasts were added to your sources.",toFeed:"Go to home page",added:"added",skipped:"skipped",saving:"Creating..."}
 };
 var T=S[HE?"he":"en"];
@@ -146,11 +146,11 @@ function dock(){
  if(st.res){nx.textContent=T.toFeed;nx.disabled=false;info.textContent="";return}
  if(st.stage===1){var ss=selSubs().length;nx.textContent=T.c1;nx.disabled=!ss;info.textContent=ss?Object.keys(st.topics).length+" "+T.topicsSel+" · "+ss+" "+T.subsSel:""}
  else if(st.stage===2){var c=selCountries().length;nx.textContent=T.c2;nx.disabled=!c;info.textContent=c+" "+T.countriesSel}
- else{nx.textContent=st.busy?T.saving:T.c3;nx.disabled=!n.all||!st.me||st.busy||st.loadingPods;info.textContent=n.all+" "+T.selPods+" · "+n.fresh+"/"+MAXNEW+" "+T.newPods}
+ else{nx.textContent=st.busy?T.saving:T.c3;nx.disabled=!n.all||st.busy||st.loadingPods;info.textContent=n.all+" "+T.selPods+" · "+n.fresh+"/"+MAXNEW+" "+T.newPods}
 }
 function render(){
  prog();var m=$("main");
- if(st.res){m.innerHTML='<div class="done"><div class="big">✓</div><h1>'+T.doneT+'</h1><p class="sub">'+T.doneS+' '+(st.res.added?st.res.added+" "+T.added+". ":"")+(st.res.skipped?st.res.skipped+" "+T.skipped+".":"")+'</p></div>';dock();return}
+ if(st.res){m.innerHTML='<div class="done"><div class="big">✓</div><h1>'+T.doneT+'</h1><p class="sub">'+T.doneS+' '+(st.res.added?st.res.added+" "+T.added+". ":"")+(st.res.skipped?st.res.skipped+" "+T.skipped+". ":"")+(st.res.local?T.doneLocal+(st.res.pending?" "+st.res.pending+" "+T.pendingN:"")+' <a href="/auth/login?next='+encodeURIComponent("/vidsum/topics")+'" style="color:var(--acc);text-decoration:underline">'+T.signbtn+'</a>':"")+'</p></div>';dock();return}
  var h='<section><p class="kick">'+T.k1+'</p><h1>'+T.t1+'</h1><p class="sub">'+T.s1+'</p><div class="grid">';
  st.tax.forEach(function(t){var n=total(t.id);if(!n)return;h+='<button class="tile'+(st.topics[t.id]?" sel":"")+'" data-t="'+t.id+'"><span class="ic">'+t.icon+'</span><b>'+esc(lab(t))+'</b><small>'+n+' '+T.podcasts+'</small></button>'});
  h+='</div>';
@@ -175,8 +175,8 @@ function render(){
      h+='<div class="pod'+(on?" sel":"")+'" data-k="'+esc(k)+'">'+(p.image?'<img class="im" loading="lazy" referrerpolicy="no-referrer" src="'+esc(p.image)+'" alt="" onerror="this.removeAttribute(\'src\')">':'<div class="im"></div>')+'<div class="tx"><b>'+esc(p.name)+'</b><small><span class="tag '+(p.where==="pawed"?"p":"c")+'">'+(p.where==="pawed"?T.onPawed:T.add)+'</span>'+gl+(p.hosts&&p.hosts.length?" "+esc(p.hosts.join(", ")):"")+'</small></div><span class="cb">✓</span></div>'});
     h+='</div></div>'});
    if(!gs.length)h+='<div class="empty">'+T.noPods+'</div>';
-   if(!st.me)h+='<div class="note">'+T.signin+' <a href="/auth/login?next='+encodeURIComponent("/vidsum/topics")+'">'+T.signbtn+'</a></div>';
-   else h+='<label class="opt"><input type="checkbox" id="only"'+(st.only?" checked":"")+'><span>'+T.only+'<small>'+T.onlyHint+'</small></span></label>'}
+   h+='<label class="opt"><input type="checkbox" id="only"'+(st.only?" checked":"")+'><span>'+T.only+'<small>'+T.onlyHint+'</small></span></label>';
+   if(!st.me)h+='<div class="note">'+T.signin+' <a href="/auth/login?next='+encodeURIComponent("/vidsum/topics")+'">'+T.signbtn+'</a></div>'}
   h+='</section>'}
  m.innerHTML=h;dock();bind(m);
 }
@@ -202,12 +202,21 @@ function loadCountries(){
 function loadPods(){
  var subs=selSubs();st.loadingPods=true;render();
  return fetch("/api/vidsum/topics/pods?subs="+subs.join(",")+"&per=6&countries="+selCountries().join(",")).then(function(r){return r.json()}).then(function(j){
-  st.pods=j.pods||{};st.picked={};var fresh=0;
-  reviewList().forEach(function(g){g.rows.forEach(function(p){var k=p.where+":"+p.id;if(p.where==="pawed")st.picked[k]=1;else if(fresh<MAXNEW){st.picked[k]=1;fresh++}})});
+  st.pods=j.pods||{};st.picked={};var fresh=0,prev=null;
+  try{var sv=JSON.parse(localStorage.getItem("pawed_roster2")||"null");if(sv&&sv.picked&&sv.picked.length){prev={};sv.picked.forEach(function(k){prev[k]=1});st.only=sv.only!==false}}catch(e){}
+  reviewList().forEach(function(g){g.rows.forEach(function(p){var k=p.where+":"+p.id;if(prev){if(prev[k]&&(p.where==="pawed"||fresh<MAXNEW)){st.picked[k]=1;if(p.where!=="pawed")fresh++}}else if(p.where==="pawed")st.picked[k]=1;else if(fresh<MAXNEW){st.picked[k]=1;fresh++}})});
+  if(!Object.keys(st.picked).length)reviewList().forEach(function(g){g.rows.forEach(function(p){var k=p.where+":"+p.id;if(p.where==="pawed")st.picked[k]=1;else if(fresh<MAXNEW){st.picked[k]=1;fresh++}})});
   st.loadingPods=false;render();
  }).catch(function(){st.loadingPods=false;render()});
 }
+function saveLocal(){
+ var keys=Object.keys(st.picked),ids=keys.filter(function(k){return k.indexOf("pawed:")===0}).map(function(k){return k.slice(6)}).slice(0,120),pend=keys.filter(function(k){return k.indexOf("catalog:")===0}).map(function(k){return k.slice(8)});
+ try{document.cookie="pawed_roster="+encodeURIComponent(JSON.stringify({only:st.only?1:0,ids:ids}))+"; max-age=31536000; path=/; samesite=lax"}catch(e){}
+ try{localStorage.setItem("pawed_roster2",JSON.stringify({picked:keys,only:st.only,t:Date.now()}))}catch(e){}
+ st.res={local:true,added:0,skipped:0,pending:pend.length};render();window.scrollTo(0,0);
+}
 function save(){
+ if(!st.me){saveLocal();return}
  st.busy=true;dock();
  var keys=Object.keys(st.picked),adds=keys.filter(function(k){return k.indexOf("catalog:")===0}).map(function(k){return k.slice(8)}),added=0,skipped=0,seq=Promise.resolve();
  adds.forEach(function(id){seq=seq.then(function(){return fetch("/api/vidsum/sources/add",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({catalog_id:id})}).then(function(r){return r.json()}).then(function(j){if(j&&j.ok)added++;else skipped++}).catch(function(){skipped++})})});

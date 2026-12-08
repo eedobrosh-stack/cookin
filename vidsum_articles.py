@@ -2262,6 +2262,24 @@ def _viewer(handler):
     return u
 
 
+_REQ = threading.local()
+
+
+def _roster_cookie(handler):
+    """A signed-out visitor's chosen Pawed sources, kept in the pawed_roster cookie by the topics picker: {"only": 1, "ids": [...]}"""
+    try:
+        from multiuser import parse_cookies
+        raw = parse_cookies(handler.headers.get("Cookie")).get("pawed_roster")
+        if not raw:
+            return None
+        d = json.loads(urllib.parse.unquote(raw))
+        if d.get("only") and isinstance(d.get("ids"), list):
+            return {str(x)[:80] for x in d["ids"][:300]}
+    except Exception:
+        pass
+    return None
+
+
 def _visible_source_ids(viewer):
     """Source ids a viewer sees (None = no filtering, admins only). A user's own sources are private to them; the Pawed roster
     (owner None) is shown to everyone unless the signed-in viewer hid it whole or per source."""
@@ -2270,6 +2288,9 @@ def _visible_source_ids(viewer):
     p = get_vprefs(viewer["id"]) if viewer and viewer.get("id") != "admin-token" else {"hideBase": False, "hiddenBase": [], "muted": []}
     out = set()
     chs = _load_ch()["channels"]
+    mine = None if viewer else getattr(_REQ, "roster", None)          # signed out: the roster from the cookie, if they made one
+    if mine:
+        return {c["id"] for c in chs if c.get("owner_id") is None and c["id"] in mine and geo_suites.channel_ok(c, chs)}
     for c in chs:
         owner = c.get("owner_id")
         if viewer and owner == viewer["id"]:
@@ -3552,6 +3573,7 @@ def _set_geo_ctx(handler, qs=None):
 
 
 def handle_get(handler, path, qs):
+    _REQ.roster = _roster_cookie(handler)
     if path == "/api/vidsum/eng":                         # a browser proves it is a person; only then does it learn the GA Measurement ID
         out = {"ok": False}
         try:
@@ -4796,6 +4818,7 @@ def _load_reel_reviews():
 
 
 def handle_post(handler, path, req):
+    _REQ.roster = None
     _set_geo_ctx(handler)
     if path == "/api/vidsum/admin/stt-mode":                 # admin: choose who transcribes podcasts, optionally store the Groq key (never returned)
         user = current_user(handler)
