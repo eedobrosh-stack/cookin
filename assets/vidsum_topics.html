@@ -150,7 +150,7 @@ function dock(){
 }
 function render(){
  prog();var m=$("main");
- if(st.res){m.innerHTML='<div class="done"><div class="big">✓</div><h1>'+T.doneT+'</h1><p class="sub">'+T.doneS+' '+(st.res.added?st.res.added+" "+T.added+". ":"")+(st.res.skipped?st.res.skipped+" "+T.skipped+". ":"")+(st.res.local?T.doneLocal+(st.res.pending?" "+st.res.pending+" "+T.pendingN:"")+' <a href="/auth/login?next='+encodeURIComponent("/vidsum/topics")+'" style="color:var(--acc);text-decoration:underline">'+T.signbtn+'</a>':"")+'</p></div>';dock();return}
+ if(st.res){m.innerHTML='<div class="done"><div class="big">✓</div><h1>'+T.doneT+'</h1><p class="sub">'+(st.res.local?"":T.doneS+" ")+(st.res.added?st.res.added+" "+T.added+". ":"")+(st.res.skipped?st.res.skipped+" "+T.skipped+". ":"")+(st.res.local?T.doneLocal+(st.res.pending?" "+st.res.pending+" "+T.pendingN:"")+' <a href="/auth/login?next='+encodeURIComponent("/vidsum/topics")+'" style="color:var(--acc);text-decoration:underline">'+T.signbtn+'</a>':"")+'</p></div>';dock();return}
  var h='<section><p class="kick">'+T.k1+'</p><h1>'+T.t1+'</h1><p class="sub">'+T.s1+'</p><div class="grid">';
  st.tax.forEach(function(t){var n=total(t.id);if(!n)return;h+='<button class="tile'+(st.topics[t.id]?" sel":"")+'" data-t="'+t.id+'"><span class="ic">'+t.icon+'</span><b>'+esc(lab(t))+'</b><small>'+n+' '+T.podcasts+'</small></button>'});
  h+='</div>';
