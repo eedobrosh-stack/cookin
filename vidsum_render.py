@@ -417,6 +417,26 @@ def _overlay_en(a):
     return b, True
 
 
+_HL = {"zh": "zh-Hant"}
+
+
+def _art_url(a, lang):
+    return SITE + "/vidsum/article/" + urllib.parse.quote(pawed_bm.pretty_slug(a["slug"], a.get("title"))) + "?lang=" + lang
+
+
+def _hreflang(a):
+    """alternate links to every language edition that exists (he is the stored text, en and tr[l] the translations) + x-default"""
+    langs = ["he"] if a.get("blocks") else []
+    if a.get("en"):
+        langs.append("en")
+    langs += [l for l, v in (a.get("tr") or {}).items() if v and l not in langs]
+    if len(langs) < 2:
+        return ""
+    out = "".join(f'<link rel="alternate" hreflang="{_HL.get(l, l)}" href="{_art_url(a, l)}">' for l in langs)
+    base = SITE + "/vidsum/article/" + urllib.parse.quote(pawed_bm.pretty_slug(a["slug"], a.get("title")))
+    return out + f'<link rel="alternate" hreflang="x-default" href="{base}">'
+
+
 def render(a, latest=(), base="", disclaimer="", lang="he", platform="", audio="", moments=None):
     """a: article dict. latest: [{slug,title,topic,vid,channel}] newest first. base: URL prefix ('' on the server)."""
     en = lang != "he"                       # every non-Hebrew edition reads left to right and uses the English text until its own exists
@@ -550,7 +570,7 @@ def render(a, latest=(), base="", disclaimer="", lang="he", platform="", audio="
     refresh = '<meta http-equiv="refresh" content="60">' if en and not translated else ""
     return (f'<!doctype html><html lang="{"zh-Hant" if lang == "zh" else lang}" dir="{"ltr" if en else "rtl"}"><head><meta charset="utf-8">'
             f'<meta name="theme-color" content="#e3222b"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{e(a["title"])} | Pawed</title>'
-            f'<meta name="description" content="{desc}"><link rel="canonical" href="{SITE}/vidsum/article/{urllib.parse.quote(pawed_bm.pretty_slug(a["slug"], a.get("title")))}">'
+            f'<meta name="description" content="{desc}"><link rel="canonical" href="{_art_url(a, lang)}">{_hreflang(a)}'
             f'<meta property="og:url" content="{SITE}/vidsum/article/{urllib.parse.quote(pawed_bm.pretty_slug(a["slug"], a.get("title")))}"><meta property="og:title" content="{e(a["title"])}">'
             f'<meta property="og:description" content="{desc}"><meta property="og:image" content="{e(a.get("image")) if rss and a.get("image") else "https://i.ytimg.com/vi/" + e(a["vid"]) + "/maxresdefault.jpg"}">'
             f'<style>{CSS}{LANG_CSS}{RATE_CSS}{COPY_CSS}{LTR_CSS if en else ""}</style>{refresh}</head><body style="{_theme(a["topic"])}">{"".join(out)}{PAW_JS}{LANG_JS}{RATE_JS}{APP_JS}{COPY_JS}</body></html>')
