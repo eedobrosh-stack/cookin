@@ -2605,6 +2605,17 @@ def watch_rss():
             todo.sort(key=lambda t: t[0], reverse=True)       # newest first: with a backlog the site catches up from today backwards
             queues.append((ch, [(eid, it) for _, eid, it in todo]))
     queues.sort(key=lambda cq: (cq[0].get("last_sub", 0), random.random()))     # longest-unserved source first: with the cap hit every day, list order starved the sources added last (JP/KR/NO/FI/SE/NL/ZH ingested nothing for 9 days)
+    for ch, q in queues:                                      # Hebrew sources are the core product: never held back by the daily cap, and not counted against it
+        if (ch.get("language") or "he") != "he" or ch.get("owner_id"):
+            continue
+        for eid, it in list(q):
+            if _submit_rss(ch, it):
+                seens[ch["id"]][1].add(eid)
+                q.remove((eid, it))
+                if not any(e.get("vid") == eid and e.get("day") == today for e in d["log"]):
+                    d["log"].append({"day": today, "kind": "submit", "vid": eid, "channel": ch["name"], "owner": None, "first": False, "he": True,
+                                     "at": time.strftime("%H:%M:%S")})
+                    log(f"vidsum rss: {ch['name']} -> {it['title'][:60]} ({eid}) [he, outside cap]")
     rnd = 0
     while used < WATCH_DAILY_CAP and any(len(q) > rnd for _, q in queues):
         for ch, q in queues:
