@@ -3210,7 +3210,86 @@ def _geo_preview(qs):
     return bool(g) and g != "auto" and not (qs or {}).get("lang")
 
 
-def _serve(handler, path, dflt=None, force=False):
+SITE = "https://pawed.io"
+ROBOTS_TXT = """User-agent: *
+Allow: /
+Disallow: /api/
+Disallow: /auth/
+Disallow: /vidsum/logs
+Disallow: /vidsum/stats
+Disallow: /vidsum/err
+Disallow: /vidsum/globalux
+Disallow: /vidsum/geo
+Disallow: /vidsum/sources
+Disallow: /vidsum/bookmarks
+Disallow: /vidsum/topics
+Disallow: /vidsum/articles
+Disallow: /podscanner
+Disallow: /*?*as=
+
+# AI crawlers and agents are welcome: every article links back to its source episode.
+User-agent: GPTBot
+User-agent: OAI-SearchBot
+User-agent: ChatGPT-User
+User-agent: ClaudeBot
+User-agent: Claude-User
+User-agent: Claude-SearchBot
+User-agent: anthropic-ai
+User-agent: PerplexityBot
+User-agent: Perplexity-User
+User-agent: Google-Extended
+User-agent: Applebot-Extended
+User-agent: CCBot
+User-agent: Bytespider
+User-agent: Amazonbot
+User-agent: DuckAssistBot
+User-agent: MistralAI-User
+Allow: /
+Disallow: /api/
+Disallow: /auth/
+Disallow: /vidsum/logs
+Disallow: /vidsum/stats
+Disallow: /vidsum/err
+Disallow: /vidsum/globalux
+Disallow: /vidsum/geo
+Disallow: /vidsum/sources
+Disallow: /vidsum/bookmarks
+Disallow: /vidsum/topics
+Disallow: /vidsum/articles
+Disallow: /podscanner
+
+Sitemap: https://pawed.io/sitemap.xml
+"""
+
+
+def public_items():
+    """articles anyone may read: the Pawed roster, never a user's private source or one-off submission; newest release first"""
+    owners = {c["id"]: c.get("owner_id") for c in _load_ch()["channels"]}
+    out = [i for i in news_items() if not i.get("submitted_by") and not owners.get(i.get("source_id"))]
+    out.sort(key=lambda i: i.get("released") or i.get("created") or "", reverse=True)
+    return out
+
+
+def sitemap_xml():
+    e = _html.escape
+    rows = ['<url><loc>%s/</loc><changefreq>hourly</changefreq><priority>1.0</priority></url>' % SITE,
+            '<url><loc>%s/vidsum/index</loc><changefreq>daily</changefreq></url>' % SITE,
+            '<url><loc>%s/vidsum/charts</loc><changefreq>daily</changefreq></url>' % SITE]
+    for i in public_items()[:45000]:
+        lm = (i.get("created") or i.get("released") or "")[:10]
+        rows.append('<url><loc>%s/vidsum/article/%s</loc>%s</url>' % (SITE, e(urllib.parse.quote(i["slug"])), ('<lastmod>%s</lastmod>' % lm) if lm.count("-") == 2 else ""))
+    return '<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n' + "\n".join(rows) + "\n</urlset>\n"
+
+
+def crawler_list(n=80):
+    """plain links to the latest articles for crawlers that do not run the page's JavaScript"""
+    e = _html.escape
+    li = "".join('<li><a href="/vidsum/article/%s">%s</a>%s</li>' % (e(urllib.parse.quote(i["slug"])), e(i["title"]), (" - " + e(i["lead"][:160])) if i.get("lead") else "")
+                 for i in public_items()[:n])
+    return "<noscript><h2>Pawed: the latest summaries</h2><ul>%s</ul><p><a href=\"/vidsum/index\">Index</a> | <a href=\"/vidsum/charts\">All Podcasts</a> | <a href=\"/sitemap.xml\">Sitemap</a></p></noscript>" % li
+
+
+def _serve(handler, path, dflt=None, force=False, crawl=False):
     try:
         with open(path, "rb") as f:
             html = f.read()
@@ -3219,6 +3298,11 @@ def _serve(handler, path, dflt=None, force=False):
             html = html.replace(b'l=m?m[1]:"he"', b'l="%s";document.cookie="pawed_lang=%s;path=/;max-age=31536000;samesite=lax"' % (dflt.encode(), dflt.encode()), 1)
         elif dflt and dflt != "he":      # visitors outside Israel open their suite's language until they pick one
             html = html.replace(b'l=m?m[1]:"he"', b'l=m?m[1]:"%s"' % dflt.encode(), 1)
+        if crawl:
+            try:
+                html = html.replace(b"</main>", crawler_list().encode("utf-8") + b"</main>", 1)
+            except Exception as ex:
+                log(f"crawler list failed: {str(ex)[:120]}")
         handler._html(html, "no-store")
     except OSError:
         handler._json({"error": "page missing"}, 404)
@@ -3710,7 +3794,7 @@ def handle_get(handler, path, qs):
             _serve_article(handler, a, qs)
         return True
     if path in ("/vidsum", "/vidsum/"):
-        _serve(handler, NEWS_PAGE, default_lang(handler), _geo_preview(qs))
+        _serve(handler, NEWS_PAGE, default_lang(handler), _geo_preview(qs), crawl=True)
         return True
     if path in ("/vidsum/news", "/vidsum/news/"):            # old address of the portal
         handler.send_response(302)
@@ -4037,6 +4121,15 @@ def handle_get(handler, path, qs):
         handler.send_response(200)
         handler.send_header("Content-Type", "application/javascript; charset=utf-8")
         handler.send_header("Cache-Control", "public, max-age=300")
+        handler.send_header("Content-Length", str(len(body)))
+        handler.end_headers()
+        handler.wfile.write(body)
+        return True
+    if path in ("/robots.txt", "/sitemap.xml"):
+        body = (ROBOTS_TXT if path == "/robots.txt" else sitemap_xml()).encode("utf-8")
+        handler.send_response(200)
+        handler.send_header("Content-Type", "text/plain; charset=utf-8" if path == "/robots.txt" else "application/xml; charset=utf-8")
+        handler.send_header("Cache-Control", "public, max-age=3600")
         handler.send_header("Content-Length", str(len(body)))
         handler.end_headers()
         handler.wfile.write(body)
