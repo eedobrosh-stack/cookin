@@ -599,6 +599,9 @@ WRITER_RULES = (
     "(2) Reported speech stays reported: never turn it into a first-person quote. A quote block holds only words the speaker actually said, and its ts must be a real timestamp from the transcript. "
     "(3) Never copy a transcript timestamp or a time like 35:11 into the running text. "
     "(4) Use one spelling per name through the whole article and keep a person's gender consistent. Transcribe a title, show or brand name as the speaker means it, never literally letter by letter. "
+    "(6) Never add a title, role, profession or affiliation (e.g. professor, minister, CEO, reporter for X) unless the transcript or description states it. When two spellings of a name compete, use the one the speaker says most often. "
+    "(7) For a non-Hebrew source write natural, idiomatic Hebrew, never a literal word-for-word translation: use the established Hebrew term for the concept (e.g. barnebolig = דיור לילדים). Never transliterate a pun or wordplay; explain it in a few words. "
+    "(8) A quote block must be a complete, grammatical sentence that reads cleanly; skip any fragment, garbled or half-heard line. "
     "(5) The headline makes ONE specific point (at most 100 characters); never a list of topics, even for a banter, compilation or entertainment show. "
 )
 
@@ -766,6 +769,22 @@ def summarize(vid):
                                  "finish": fin, "published": published})
 
 
+def _good_quote(q):
+    """reject garbled / non-sentence pull quotes: too short, no real words, repeated words, stray latin mix, no ending."""
+    w = (q or "").split()
+    if len(w) < 4 or len(w) > 40:
+        return False
+    if len(set(x.strip('.,!?:;"״\'').lower() for x in w)) < 0.6 * len(w):
+        return False
+    letters = [c for c in q if c.isalpha()]
+    if not letters:
+        return False
+    he = sum(1 for c in letters if "\u0590" <= c <= "\u05ff") / len(letters)
+    if he < 0.5:
+        return False
+    return True
+
+
 def _finalize(data, dur, extra):
     blocks = []
     for b in data.get("blocks", []):
@@ -779,6 +798,8 @@ def _finalize(data, dur, extra):
             sec = _ts_sec(ts)
             ts = "" if (sec is None or (dur and sec > dur + 5)) else _norm_ts(ts)
             nb = {"type": t, "text": b["text"].strip(), "ts": ts}
+            if t == "quote" and not _good_quote(nb["text"]):
+                continue
             if t == "quote":
                 nb["speaker"] = (b.get("speaker") or "").strip()
             blocks.append(nb)

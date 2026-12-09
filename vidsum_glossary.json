@@ -1,7 +1,35 @@
 {
- "NOS Voetbal": ["Esmee Brugts (woman)", "Lynette (woman)", "Galgenwaard stadium (Utrecht)"],
- "Grosses T": ["Aze (comedian, a name, not the word 'then')", "Philippe Bouvard", "Laurent Ruquier", "Évreux (city)"],
- "STF": ["Rana Gomes", "Alexandre de Moraes (man)", "De Olho nas Emendas (portal)"],
- "Kaffee": ["Weihnachtsmann & Co. KG (the German show name)", "Hufflepuff", "Hartmut Nickel"],
- "30 Minutes": ["NanoClaw (one spelling everywhere)"]
+ "NOS Voetbal": [
+  "Esmee Brugts (woman)",
+  "Lynette (woman)",
+  "Galgenwaard stadium (Utrecht)"
+ ],
+ "Grosses T": [
+  "Aze (comedian, a name, not the word 'then')",
+  "Philippe Bouvard",
+  "Laurent Ruquier",
+  "Évreux (city)"
+ ],
+ "STF": [
+  "Rana Gomes",
+  "Alexandre de Moraes (man)",
+  "De Olho nas Emendas (portal)"
+ ],
+ "Kaffee": [
+  "Weihnachtsmann & Co. KG (the German show name)",
+  "Hufflepuff",
+  "Hartmut Nickel"
+ ],
+ "30 Minutes": [
+  "NanoClaw (one spelling everywhere)"
+ ],
+ "Eurythmics": [
+  "Eurythmics (the band, Annie Lennox and Dave Stewart)"
+ ],
+ "Anaya": [
+  "Anaya (a name, spell it exactly so)"
+ ],
+ "Samera": [
+  "Samera (a name, spell it exactly so)"
+ ]
 }
