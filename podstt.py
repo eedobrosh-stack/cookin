@@ -212,6 +212,9 @@ def groq_transcribe(vid, job):
         raise RuntimeError("GROQ_API_KEY missing")
     lang = episode_language(job)
     iso = "he" if lang == "Hebrew" else (job.get("language") if job.get("language") in ("en", "he") else None)       # other languages: Whisper detects it
+    if re.fullmatch(r"[a-z]{2,3}", job.get("force_lang") or ""):
+        iso = job["force_lang"]                      # admin override (e.g. a Portuguese show whose English intro ad fooled language detection)
+        lang = "forced"
     ff = multiuser._ffmpeg()
     if not ff:
         raise RuntimeError("ffmpeg missing")

@@ -4841,6 +4841,19 @@ def _load_reel_reviews():
 def handle_post(handler, path, req):
     _REQ.roster = None
     _set_geo_ctx(handler)
+    if path == "/api/vidsum/admin/retranscribe":              # admin: queue a podcast episode for a fresh server transcription, optionally in a forced language
+        user = current_user(handler)
+        if not (user and user.get("admin")):
+            handler._json({"error": "forbidden"}, 403)
+            return True
+        vid = str(req.get("vid") or "")
+        fl = str(req.get("lang") or "").lower()
+        if not re.fullmatch(r"[\w-]{11}", vid) or vid not in _load_jobs() or (fl and not re.fullmatch(r"[a-z]{2,3}", fl)):
+            handler._json({"error": "bad vid or lang"}, 400)
+            return True
+        _set_job(vid, status="needs_transcript", error="", force_lang=fl, srv_claim=0, groq_stt="", gemini_stt="", gstt_next=0, priority=time.strftime("%Y-%m-%d %H:%M:%S"))
+        handler._json({"ok": True, "vid": vid, "lang": fl})
+        return True
     if path == "/api/vidsum/admin/stt-mode":                 # admin: choose who transcribes podcasts, optionally store the Groq key (never returned)
         user = current_user(handler)
         if not (user and user.get("admin")):
