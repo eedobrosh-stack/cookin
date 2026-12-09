@@ -272,7 +272,7 @@ function ck(n){var m=document.cookie.match(new RegExp('(?:^|; )'+n+'=([^;]*)'));
 function lang(){return window.LANG||ck('pawed_lang')||document.documentElement.lang||'he'}
 var css=document.createElement('style');
 css.textContent='@keyframes pawedFlash{0%,100%{background:#ffd54a;color:#111}50%{background:#ff6a3d;color:#fff}}'
- +'.pawed-cust{font-weight:800!important;padding:2px 10px!important;border-radius:5px;text-decoration:none;white-space:nowrap}'
+ +'.pawed-cust{padding:0 8px!important;border-radius:5px;text-decoration:none;white-space:nowrap}'
  +'.pawed-cust.flash{animation:pawedFlash .6s ease-in-out infinite}'
  +'.pawed-navbar{display:flex;gap:16px;align-items:center;flex-wrap:wrap;padding:8px 16px;background:#050608;color:#cfd8e3;font:13px/1.4 system-ui,sans-serif;border-bottom:1px solid #1d232b;position:relative;z-index:20}'
  +'.pawed-navbar a{color:#cfd8e3;text-decoration:none}.pawed-navbar a:hover{text-decoration:underline}.pawed-navbar .pawed-cust{color:#7fd6ff}';
@@ -286,12 +286,14 @@ function build(){
  var cu=add('/vidsum/topics',T[0],'pawed-cust');
  add('/vidsum/index',T[1]);add('/vidsum/charts',T[2]);
  var done=function(){return /(?:^|; )pawed_cust=1/.test(document.cookie)};
- if(!done()){var fl=function(){if(done()){cu.classList.remove('flash');return}cu.classList.add('flash');setTimeout(function(){cu.classList.remove('flash')},4000)};setTimeout(fl,2500);setInterval(fl,60000)}
+ var rost=function(){try{var r=JSON.parse(decodeURIComponent(ck('pawed_roster')||'{}'));return !!(r&&r.ids&&r.ids.length)}catch(e){return false}};
+ var started=false,startFlash=function(){if(started||done()||rost())return;started=true;var fl=function(){if(done()||rost()){cu.classList.remove('flash');return}cu.classList.add('flash');setTimeout(function(){cu.classList.remove('flash')},4000)};setTimeout(fl,2500);setInterval(fl,60000)};
  fetch('/api/vidsum/me').then(function(r){return r.json()}).then(function(j){
+  if(!(j&&(j.signed||j.name||j.admin)))startFlash();
   if(!j||!j.admin)return;
   add('/vidsum/articles',H[3]);add('/vidsum/logs',H[4]);add('/vidsum/stats','Stats');add('/vidsum/err','ERR');add('/vidsum/globalux','GlobalUX');
   if(window.pawedErrPaint)window.pawedErrPaint();
- }).catch(function(){});
+ }).catch(function(){startFlash()});
 }
 if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',build);else build();
 })();
