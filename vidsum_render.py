@@ -439,6 +439,7 @@ def _hreflang(a):
 
 def render(a, latest=(), base="", disclaimer="", lang="he", platform="", audio="", moments=None):
     """a: article dict. latest: [{slug,title,topic,vid,channel}] newest first. base: URL prefix ('' on the server)."""
+    _hl_tags, _canon = _hreflang(a), _art_url(a, lang)       # before the English overlay replaces title and drops the edition keys
     en = lang != "he"                       # every non-Hebrew edition reads left to right and uses the English text until its own exists
     S = pawed_i18n.strings_for(lang, STR["en"]) if lang in pawed_i18n.ALL else STR["en" if en else "he"]
     translated = True
@@ -570,7 +571,7 @@ def render(a, latest=(), base="", disclaimer="", lang="he", platform="", audio="
     refresh = '<meta http-equiv="refresh" content="60">' if en and not translated else ""
     return (f'<!doctype html><html lang="{"zh-Hant" if lang == "zh" else lang}" dir="{"ltr" if en else "rtl"}"><head><meta charset="utf-8">'
             f'<meta name="theme-color" content="#e3222b"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{e(a["title"])} | Pawed</title>'
-            f'<meta name="description" content="{desc}"><link rel="canonical" href="{_art_url(a, lang)}">{_hreflang(a)}'
+            f'<meta name="description" content="{desc}"><link rel="canonical" href="{_canon}">{_hl_tags}'
             f'<meta property="og:url" content="{SITE}/vidsum/article/{urllib.parse.quote(pawed_bm.pretty_slug(a["slug"], a.get("title")))}"><meta property="og:title" content="{e(a["title"])}">'
             f'<meta property="og:description" content="{desc}"><meta property="og:image" content="{e(a.get("image")) if rss and a.get("image") else "https://i.ytimg.com/vi/" + e(a["vid"]) + "/maxresdefault.jpg"}">'
             f'<style>{CSS}{LANG_CSS}{RATE_CSS}{COPY_CSS}{LTR_CSS if en else ""}</style>{refresh}</head><body style="{_theme(a["topic"])}">{"".join(out)}{PAW_JS}{LANG_JS}{RATE_JS}{APP_JS}{COPY_JS}</body></html>')
