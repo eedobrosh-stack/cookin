@@ -3281,6 +3281,22 @@ def sitemap_xml():
     return '<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n' + "\n".join(rows) + "\n</urlset>\n"
 
 
+def llms_txt():
+    items = public_items()[:40]
+    lines = ["# Pawed", "",
+             "> Pawed turns podcasts and videos into readable news-style summaries, with a link to the source episode and timestamps. Articles are written in Hebrew and English, and many also in German, French, Italian, Spanish, Portuguese, Dutch, Japanese, Chinese, Korean, Swedish, Norwegian and Finnish.", "",
+             "Every article page is plain server-rendered HTML. Add ?lang=<code> (he, en, de, fr, it, es, pt, nl, ja, zh, ko, sv, no, fi) to read another language edition. Please cite the article and link to the source episode it names.", "",
+             "## Browse", "",
+             "- [Index](%s/vidsum/index): A-Z map of the people, companies, topics, podcasts and episodes Pawed covers" % SITE,
+             "- [All Podcasts](%s/vidsum/charts): podcast charts by country, language and genre" % SITE,
+             "- [Sitemap](%s/sitemap.xml): every public article" % SITE, "",
+             "## Latest summaries", ""]
+    for i in items:
+        t = (i.get("title_en") or i["title"]).replace("[", "(").replace("]", ")")
+        lines.append("- [%s](%s/vidsum/article/%s)" % (t, SITE, urllib.parse.quote(i["slug"])))
+    return "\n".join(lines) + "\n"
+
+
 def crawler_list(n=80):
     """plain links to the latest articles for crawlers that do not run the page's JavaScript"""
     e = _html.escape
@@ -4125,10 +4141,10 @@ def handle_get(handler, path, qs):
         handler.end_headers()
         handler.wfile.write(body)
         return True
-    if path in ("/robots.txt", "/sitemap.xml"):
-        body = (ROBOTS_TXT if path == "/robots.txt" else sitemap_xml()).encode("utf-8")
+    if path in ("/robots.txt", "/sitemap.xml", "/llms.txt"):
+        body = (ROBOTS_TXT if path == "/robots.txt" else llms_txt() if path == "/llms.txt" else sitemap_xml()).encode("utf-8")
         handler.send_response(200)
-        handler.send_header("Content-Type", "text/plain; charset=utf-8" if path == "/robots.txt" else "application/xml; charset=utf-8")
+        handler.send_header("Content-Type", "application/xml; charset=utf-8" if path == "/sitemap.xml" else "text/plain; charset=utf-8")
         handler.send_header("Cache-Control", "public, max-age=3600")
         handler.send_header("Content-Length", str(len(body)))
         handler.end_headers()

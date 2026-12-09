@@ -1093,7 +1093,7 @@ class Handler(SimpleHTTPRequestHandler):
                     self._json({"error": "not found"}, 404); return
                 self.send_response(200); self.send_header("Content-Type", "text/html; charset=utf-8"); self.send_header("Content-Length", str(len(body)))
                 self.send_header("Cache-Control", "public, max-age=300"); self.end_headers(); self.wfile.write(body); return
-            if p in ("/robots.txt", "/sitemap.xml"):
+            if p in ("/robots.txt", "/sitemap.xml", "/llms.txt"):
                 if vidsum_articles.handle_get(self, p, {}):
                     return
             if p in ("/vidsum", "/vidsum/"):
