@@ -2613,7 +2613,7 @@ def watch_rss():
                 seens[ch["id"]][1].add(eid)
                 q.remove((eid, it))
                 if not any(e.get("vid") == eid and e.get("day") == today for e in d["log"]):
-                    d["log"].append({"day": today, "kind": "submit", "vid": eid, "channel": ch["name"], "owner": None, "first": False, "he": True,
+                    d["log"].append({"day": today, "kind": "submit", "vid": eid, "channel": ch["name"], "owner": None, "first": True, "he": True,
                                      "at": time.strftime("%H:%M:%S")})
                     log(f"vidsum rss: {ch['name']} -> {it['title'][:60]} ({eid}) [he, outside cap]")
     rnd = 0
