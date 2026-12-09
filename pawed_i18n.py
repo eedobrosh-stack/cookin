@@ -252,12 +252,49 @@ SWITCH_JS = (
     "if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',go);else go();})();\n")
 
 
-ERR_JS = r"""(function(){function go(){var a=document.querySelectorAll('a[href$="/vidsum/err"]');if(!a.length)return;
+ERR_JS = r"""(function(){function go(){if(window.__errOn)return;var a=document.querySelectorAll('a[href$="/vidsum/err"]');if(!a.length)return;window.__errOn=1;
 var C={green:'#2e7d32',orange:'#ef8a00',red:'#d3202a'},timer;
 function paint(l){a.forEach(function(x){x.style.cssText='background:'+(C[l]||'#999')+';color:#fff;padding:2px 9px;border-radius:4px;font-weight:700';x.title=l==='red'?'Needs your attention':l==='orange'?'Errors in the last 24h':'No errors in the last 24h';});}
 function t(){fetch('/api/vidsum/admin/errstatus').then(function(r){if(!r.ok){clearInterval(timer);return null;}return r.json();}).then(function(j){if(j&&j.level)paint(j.level);}).catch(function(){});}
 t();timer=setInterval(t,60000);}
+window.pawedErrPaint=go;
 if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',go);else go();})();
+"""
+
+NAV_JS = r"""(function(){
+if(window.__pawedNav)return;window.__pawedNav=1;
+var L={he:['התאמת התוכן שלך','אינדקס','כל הפודקאסטים','כל הסיכומים','יומן'],en:['Customize Your Content','Index','All Podcasts','All summaries','Log'],
+de:['Inhalte anpassen','Index','Alle Podcasts'],fr:['Personnalisez votre contenu','Index','Tous les podcasts'],it:['Personalizza i tuoi contenuti','Indice','Tutti i podcast'],
+es:['Personaliza tu contenido','Índice','Todos los podcasts'],pt:['Personalize seu conteúdo','Índice','Todos os podcasts'],nl:['Pas je content aan','Index','Alle podcasts'],
+ja:['コンテンツをカスタマイズ','索引','すべてのポッドキャスト'],zh:['自訂你的內容','索引','所有 Podcast'],ko:['콘텐츠 맞춤 설정','색인','모든 팟캐스트'],
+sv:['Anpassa ditt innehåll','Index','Alla podcaster'],no:['Tilpass innholdet ditt','Indeks','Alle podkaster'],fi:['Mukauta sisältöäsi','Hakemisto','Kaikki podcastit']};
+function ck(n){var m=document.cookie.match(new RegExp('(?:^|; )'+n+'=([^;]*)'));return m?m[1]:''}
+function lang(){return window.LANG||ck('pawed_lang')||document.documentElement.lang||'he'}
+var css=document.createElement('style');
+css.textContent='@keyframes pawedFlash{0%,100%{background:#ffd54a;color:#111}50%{background:#ff6a3d;color:#fff}}'
+ +'.pawed-cust{font-weight:800!important;padding:2px 10px!important;border-radius:5px;text-decoration:none;white-space:nowrap}'
+ +'.pawed-cust.flash{animation:pawedFlash .6s ease-in-out infinite}'
+ +'.pawed-navbar{display:flex;gap:16px;align-items:center;flex-wrap:wrap;padding:8px 16px;background:#050608;color:#cfd8e3;font:13px/1.4 system-ui,sans-serif;border-bottom:1px solid #1d232b;position:relative;z-index:20}'
+ +'.pawed-navbar a{color:#cfd8e3;text-decoration:none}.pawed-navbar a:hover{text-decoration:underline}.pawed-navbar .pawed-cust{color:#7fd6ff}';
+document.head.appendChild(css);
+function build(){
+ var l=lang(),T=L[l]||L.en,E=L.en,H=l==='he'?L.he:E;
+ var box=document.querySelector('.utility-links');
+ if(!box){var bar=document.createElement('div');bar.className='pawed-navbar';bar.id='pawed-nav';box=document.createElement('div');box.className='utility-links';box.style.cssText='display:flex;gap:16px;flex-wrap:wrap;align-items:center';bar.appendChild(box);document.body.insertBefore(bar,document.body.firstChild)}
+ Array.prototype.slice.call(box.children).forEach(function(c){if(!c.classList.contains('live'))box.removeChild(c)});
+ function add(href,txt,cls){var a=document.createElement('a');a.href=href;a.textContent=txt;if(cls)a.className=cls;a.dataset.nav=href;box.appendChild(a);return a}
+ var cu=add('/vidsum/topics',T[0],'pawed-cust');
+ add('/vidsum/index',T[1]);add('/vidsum/charts',T[2]);
+ var done=function(){return /(?:^|; )pawed_cust=1/.test(document.cookie)};
+ if(!done()){var fl=function(){if(done()){cu.classList.remove('flash');return}cu.classList.add('flash');setTimeout(function(){cu.classList.remove('flash')},4000)};setTimeout(fl,2500);setInterval(fl,60000)}
+ fetch('/api/vidsum/me').then(function(r){return r.json()}).then(function(j){
+  if(!j||!j.admin)return;
+  add('/vidsum/articles',H[3]);add('/vidsum/logs',H[4]);add('/vidsum/stats','Stats');add('/vidsum/err','ERR');add('/vidsum/globalux','GlobalUX');
+  if(window.pawedErrPaint)window.pawedErrPaint();
+ }).catch(function(){});
+}
+if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',build);else build();
+})();
 """
 
 USER_JS = r"""(function(){
@@ -302,4 +339,4 @@ def js():
             "var m=en.match(/^(\\s*)([\\s\\S]*?)(\\s*)$/);if(m[2]&&m[2]!==en){v=PI.T[m[2]];if(v&&v[i])return m[1]+v[i]+m[3];}"
             "var s=m[2];for(var k=0;k<PI.P.length;k++){var re=new RegExp(PI.P[k][0]);if(re.test(s)){return m[1]+s.replace(re,function(){var a=arguments,t=PI.P[k][1][i]||PI.P[k][1][0];"
             "return t.replace(/\\$(\\d)/g,function(_,n){return a[+n]===undefined?'':a[+n];});})+m[3];}}return en;};\n"
-            + SWITCH_JS % (json.dumps(NATIVE, ensure_ascii=False), json.dumps(FLAG, ensure_ascii=False)) + USER_JS + pawed_bm.BM_JS + ERR_JS)
+            + SWITCH_JS % (json.dumps(NATIVE, ensure_ascii=False), json.dumps(FLAG, ensure_ascii=False)) + NAV_JS + USER_JS + pawed_bm.BM_JS + ERR_JS)

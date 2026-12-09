@@ -75,5 +75,6 @@ function sum(){ $('sum').innerHTML='<tr><th>Country</th><th>Preview URL</th><th>
 $('loc').onchange=view;
 fetch('/api/vidsum/admin/globalux').then(r=>r.json()).then(j=>{D=j.countries||[];tabs();view();sum();});
 </script>
+<script src="/vidsum/nav.js"></script>
 </body>
 </html>

@@ -101,5 +101,6 @@ function draw() {
 $("#regAll").onclick = async () => { if (!confirm("Rebuild every proposal? Manual swaps on inactive geos are lost.")) return; msg("Regenerating all..."); try { await api("/api/vidsum/admin/geo/regenerate", { geo: "all" }); await load(); msg(""); } catch (e) { msg(e.message); } };
 load().catch(e => msg(e.message));
 </script>
+<script src="/vidsum/nav.js"></script>
 </body>
 </html>

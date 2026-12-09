@@ -33,4 +33,5 @@ const r=await fetch('/api/vidsum/admin/tweet-match',{method:'POST',headers:{'Con
 if(!r.id){$('#st').textContent=r.error||'failed';$('#go').disabled=false;return}
 for(;;){await new Promise(z=>setTimeout(z,3000));const j=await fetch('/api/vidsum/admin/tweet-match?id='+r.id).then(r=>r.json());
 $('#st').textContent=`${j.rows.length}/${j.total} done`;render(j.rows);if(j.done)break}$('#go').disabled=false}
-</script></main></body></html>
+</script></main><script src="/vidsum/nav.js"></script>
+</body></html>

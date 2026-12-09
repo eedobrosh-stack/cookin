@@ -125,7 +125,7 @@ var lab=function(o){return HE?o.he:o.en};
 var DN=null;try{DN=new Intl.DisplayNames([LANG==="zh"?"zh-Hant":LANG],{type:"region"})}catch(e){}
 function cname(c){try{return DN?DN.of(c.toUpperCase()):c.toUpperCase()}catch(e){return c.toUpperCase()}}
 function flag(c){c=c.toUpperCase();if(c.length!==2)return"🌐";return String.fromCodePoint(127397+c.charCodeAt(0),127397+c.charCodeAt(1))}
-var st={stage:1,tax:[],cnt:null,topics:{},off:{},countries:{},ccount:null,country:"",pods:{},picked:{},me:null,busy:false,res:null,only:true,loadingPods:false};
+var st={stage:1,tax:[],cnt:null,topics:{},off:{},countries:{},ccount:null,country:"",pods:{},picked:{},me:null,busy:false,res:null,only:false,loadingPods:false};
 function store(){try{localStorage.setItem("pawed_topics2",JSON.stringify({t:Object.keys(st.topics),o:Object.keys(st.off),c:Object.keys(st.countries)}))}catch(e){}}
 function restore(){try{var d=JSON.parse(localStorage.getItem("pawed_topics2")||"null");if(d){(d.t||[]).forEach(function(x){st.topics[x]=1});(d.o||[]).forEach(function(x){st.off[x]=1});(d.c||[]).forEach(function(x){st.countries[x]=1})}}catch(e){}}
 function total(id){var c=st.cnt.topics[id];return c?c.pawed+c.catalog:0}
@@ -175,7 +175,6 @@ function render(){
      h+='<div class="pod'+(on?" sel":"")+'" data-k="'+esc(k)+'">'+(p.image?'<img class="im" loading="lazy" referrerpolicy="no-referrer" src="'+esc(p.image)+'" alt="" onerror="this.removeAttribute(\'src\')">':'<div class="im"></div>')+'<div class="tx"><b>'+esc(p.name)+'</b><small><span class="tag '+(p.where==="pawed"?"p":"c")+'">'+(p.where==="pawed"?T.onPawed:T.add)+'</span>'+gl+(p.hosts&&p.hosts.length?" "+esc(p.hosts.join(", ")):"")+'</small></div><span class="cb">✓</span></div>'});
     h+='</div></div>'});
    if(!gs.length)h+='<div class="empty">'+T.noPods+'</div>';
-   h+='<label class="opt"><input type="checkbox" id="only"'+(st.only?" checked":"")+'><span>'+T.only+'<small>'+T.onlyHint+'</small></span></label>';
    if(!st.me)h+='<div class="note">'+T.signin+' <a href="/auth/login?next='+encodeURIComponent("/vidsum/topics")+'">'+T.signbtn+'</a></div>'}
   h+='</section>'}
  m.innerHTML=h;dock();bind(m);
@@ -187,7 +186,7 @@ function bind(m){
  m.querySelectorAll(".cc").forEach(function(b){b.onclick=function(){var c=b.dataset.c;if(st.countries[c])delete st.countries[c];else st.countries[c]=1;reset(2);render()}});
  m.querySelectorAll(".pod").forEach(function(d){d.onclick=function(){var k=d.dataset.k;if(st.picked[k])delete st.picked[k];else st.picked[k]=1;d.classList.toggle("sel");dock()}});
  m.querySelectorAll("[data-g]").forEach(function(b){b.onclick=function(e){e.stopPropagation();var g=reviewList().filter(function(x){return x.sb.id===b.dataset.g})[0];if(!g)return;var on=g.rows.every(function(p){return st.picked[p.where+":"+p.id]});g.rows.forEach(function(p){var k=p.where+":"+p.id;if(on)delete st.picked[k];else st.picked[k]=1});render()}});
- var o=$("only");if(o)o.onchange=function(){st.only=o.checked};
+
 }
 function reset(stage){if(st.stage>stage)st.stage=stage;if(stage<=1)st.ccount=null;st.pods={};st.picked={};store()}
 function loadCountries(){
@@ -203,19 +202,22 @@ function loadPods(){
  var subs=selSubs();st.loadingPods=true;render();
  return fetch("/api/vidsum/topics/pods?subs="+subs.join(",")+"&per=6&countries="+selCountries().join(",")).then(function(r){return r.json()}).then(function(j){
   st.pods=j.pods||{};st.picked={};var fresh=0,prev=null;
-  try{var sv=JSON.parse(localStorage.getItem("pawed_roster2")||"null");if(sv&&sv.picked&&sv.picked.length){prev={};sv.picked.forEach(function(k){prev[k]=1});st.only=sv.only!==false}}catch(e){}
+  try{var sv=JSON.parse(localStorage.getItem("pawed_roster2")||"null");if(sv&&sv.picked&&sv.picked.length){prev={};sv.picked.forEach(function(k){prev[k]=1});}}catch(e){}
   reviewList().forEach(function(g){g.rows.forEach(function(p){var k=p.where+":"+p.id;if(prev){if(prev[k]&&(p.where==="pawed"||fresh<MAXNEW)){st.picked[k]=1;if(p.where!=="pawed")fresh++}}else if(p.where==="pawed")st.picked[k]=1;else if(fresh<MAXNEW){st.picked[k]=1;fresh++}})});
   if(!Object.keys(st.picked).length)reviewList().forEach(function(g){g.rows.forEach(function(p){var k=p.where+":"+p.id;if(p.where==="pawed")st.picked[k]=1;else if(fresh<MAXNEW){st.picked[k]=1;fresh++}})});
   st.loadingPods=false;render();
  }).catch(function(){st.loadingPods=false;render()});
 }
+function markCust(){try{document.cookie="pawed_cust=1; max-age=31536000; path=/; samesite=lax"}catch(e){}}
 function saveLocal(){
+ markCust();
  var keys=Object.keys(st.picked),ids=keys.filter(function(k){return k.indexOf("pawed:")===0}).map(function(k){return k.slice(6)}).slice(0,120),pend=keys.filter(function(k){return k.indexOf("catalog:")===0}).map(function(k){return k.slice(8)});
- try{document.cookie="pawed_roster="+encodeURIComponent(JSON.stringify({only:st.only?1:0,ids:ids}))+"; max-age=31536000; path=/; samesite=lax"}catch(e){}
+ try{document.cookie="pawed_roster="+encodeURIComponent(JSON.stringify({only:0,ids:ids}))+"; max-age=31536000; path=/; samesite=lax"}catch(e){}
  try{localStorage.setItem("pawed_roster2",JSON.stringify({picked:keys,only:st.only,t:Date.now()}))}catch(e){}
  st.res={local:true,added:0,skipped:0,pending:pend.length};render();window.scrollTo(0,0);
 }
 function save(){
+ markCust();
  if(!st.me){saveLocal();return}
  st.busy=true;dock();
  var keys=Object.keys(st.picked),adds=keys.filter(function(k){return k.indexOf("catalog:")===0}).map(function(k){return k.slice(8)}),added=0,skipped=0,seq=Promise.resolve();
@@ -250,5 +252,6 @@ Promise.all([fetch("/api/vidsum/topics").then(function(r){return r.json()}),fetc
 }).catch(function(){$("main").innerHTML='<p class="empty">Error</p>'});
 })();
 </script>
+<script src="/vidsum/nav.js"></script>
 </body>
 </html>

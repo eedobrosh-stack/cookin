@@ -2286,7 +2286,7 @@ def _viewer(handler):
 _REQ = threading.local()
 
 
-def _roster_cookie(handler):
+def _roster_cookie(handler, any_=False):
     """A signed-out visitor's chosen Pawed sources, kept in the pawed_roster cookie by the topics picker: {"only": 1, "ids": [...]}"""
     try:
         from multiuser import parse_cookies
@@ -2294,7 +2294,7 @@ def _roster_cookie(handler):
         if not raw:
             return None
         d = json.loads(urllib.parse.unquote(raw))
-        if d.get("only") and isinstance(d.get("ids"), list):
+        if (d.get("only") or any_) and isinstance(d.get("ids"), list):
             return {str(x)[:80] for x in d["ids"][:300]}
     except Exception:
         pass
@@ -4041,6 +4041,15 @@ def handle_get(handler, path, qs):
         handler.end_headers()
         handler.wfile.write(body)
         return True
+    if path == "/vidsum/nav.js":
+        body = pawed_i18n.NAV_JS.encode("utf-8")
+        handler.send_response(200)
+        handler.send_header("Content-Type", "application/javascript; charset=utf-8")
+        handler.send_header("Cache-Control", "no-cache")
+        handler.send_header("Content-Length", str(len(body)))
+        handler.end_headers()
+        handler.wfile.write(body)
+        return True
     if path == "/vidsum/i18n.js":
         body = pawed_i18n.js().encode("utf-8")
         handler.send_response(200)
@@ -4596,6 +4605,9 @@ def handle_get(handler, path, qs):
             if gone:                                         # a switched-off section loses its tab and every article filed under it
                 items = [dict(i, topics=[t for t in i["topics"] if t not in gone]) for i in items if i["topic"] not in gone]
             items = add_local_rank(items)
+            pick = _roster_cookie(handler, True)
+            if pick:                                         # the topics picker adds to the feed, never replaces it: picked sources come first
+                items = [i for i in items if i.get("source_id") in pick] + [i for i in items if i.get("source_id") not in pick]
             handler._json({"ok": True, "topics": [t for t in TOPICS if t not in gone], "items": items, "personal": personal,
                            "me": ({"name": user.get("name") or user.get("email")} if user and user.get("id") != "admin-token" else None),
                            "platform": viewer_platform(handler, user)})
