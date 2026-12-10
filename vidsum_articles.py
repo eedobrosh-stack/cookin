@@ -1902,6 +1902,7 @@ def _news_items_build():
                     "source_id": sid, "image": a.get("image") or "", "kind": a.get("kind") or "yt", "daily": sid in daily_ids, "nohead": sid in nohead_ids,
                     "submitted_by": a.get("submitted_by"), "created": a.get("created"), "released": _rel(a),
                     "released_time": len((a.get("published_at") or "")) >= 19, "minutes": a["_min"] if "_min" in a else _length_min(a),
+                    "ed": ([l for l in ("en",) if a.get("en")] + [l for l, e in (a.get("tr") or {}).items() if e and l != "en"]),
                     "lang": (al := audio_lang(a, chmap.get(sid))),
                     **({"afc": _origin_cc(a, chmap.get(sid))} if al == "en" else {}),
                     **({"tr": {**{l: [nd(e["title"]), nd(e.get("lead") or "")] for l, e in (a.get("trh") or {}).items() if e.get("title")},
@@ -3281,15 +3282,45 @@ def public_items():
     return out
 
 
-def sitemap_xml():
+_SM_HL = {"zh": "zh-Hant"}
+
+
+def _sm_url(slug, lang):
+    return "%s/vidsum/article/%s%s" % (SITE, urllib.parse.quote(slug), "" if lang == "he" else "?lang=" + lang)
+
+
+def sitemap_langs():
+    """languages with at least one full edition (Hebrew is the stored text)"""
+    ls = {"he"}
+    for i in public_items():
+        ls.update(i.get("ed") or [])
+    return sorted(ls, key=lambda l: (l != "he", l))
+
+
+def sitemap_xml(lang=None):
+    """No lang: a sitemap index (one file per language edition, so each stays far below the 50,000-URL limit).
+    With lang: that language's article URLs, each carrying xhtml:link alternates to every edition the article really has."""
     e = _html.escape
-    rows = ['<url><loc>%s/</loc><changefreq>hourly</changefreq><priority>1.0</priority></url>' % SITE,
-            '<url><loc>%s/vidsum/index</loc><changefreq>daily</changefreq></url>' % SITE,
-            '<url><loc>%s/vidsum/charts</loc><changefreq>daily</changefreq></url>' % SITE]
+    if lang is None:
+        return ('<?xml version="1.0" encoding="UTF-8"?>\n<sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'
+                + "\n".join("<sitemap><loc>%s/sitemap-%s.xml</loc></sitemap>" % (SITE, l) for l in sitemap_langs()) + "\n</sitemapindex>\n")
+    rows = []
+    if lang == "he":
+        rows += ['<url><loc>%s/</loc><changefreq>hourly</changefreq><priority>1.0</priority></url>' % SITE,
+                 '<url><loc>%s/vidsum/index</loc><changefreq>daily</changefreq></url>' % SITE,
+                 '<url><loc>%s/vidsum/charts</loc><changefreq>daily</changefreq></url>' % SITE]
     for i in public_items()[:45000]:
+        eds = ["he"] + [l for l in (i.get("ed") or []) if l != "he"]
+        if lang not in eds:
+            continue
         lm = (i.get("created") or i.get("released") or "")[:10]
-        rows.append('<url><loc>%s/vidsum/article/%s</loc>%s</url>' % (SITE, e(urllib.parse.quote(i["slug"])), ('<lastmod>%s</lastmod>' % lm) if lm.count("-") == 2 else ""))
-    return '<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n' + "\n".join(rows) + "\n</urlset>\n"
+        alts = ""
+        if len(eds) > 1:
+            alts = "".join('<xhtml:link rel="alternate" hreflang="%s" href="%s"/>' % (_SM_HL.get(l, l), e(_sm_url(i["slug"], l))) for l in eds)
+            alts += '<xhtml:link rel="alternate" hreflang="x-default" href="%s"/>' % e(_sm_url(i["slug"], "he"))
+        rows.append('<url><loc>%s</loc>%s%s</url>' % (e(_sm_url(i["slug"], lang)), ('<lastmod>%s</lastmod>' % lm) if lm.count("-") == 2 else "", alts))
+    return ('<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:xhtml="http://www.w3.org/1999/xhtml">\n'
+            + "\n".join(rows) + "\n</urlset>\n")
 
 
 def llms_txt():
@@ -4152,10 +4183,11 @@ def handle_get(handler, path, qs):
         handler.end_headers()
         handler.wfile.write(body)
         return True
-    if path in ("/robots.txt", "/sitemap.xml", "/llms.txt"):
-        body = (ROBOTS_TXT if path == "/robots.txt" else llms_txt() if path == "/llms.txt" else sitemap_xml()).encode("utf-8")
+    m_sm = re.fullmatch(r"/sitemap-([a-z]{2,3})\.xml", path)
+    if path in ("/robots.txt", "/sitemap.xml", "/llms.txt") or (m_sm and m_sm.group(1) in sitemap_langs()):
+        body = (ROBOTS_TXT if path == "/robots.txt" else llms_txt() if path == "/llms.txt" else sitemap_xml(m_sm.group(1) if m_sm else None)).encode("utf-8")
         handler.send_response(200)
-        handler.send_header("Content-Type", "application/xml; charset=utf-8" if path == "/sitemap.xml" else "text/plain; charset=utf-8")
+        handler.send_header("Content-Type", "text/plain; charset=utf-8" if path in ("/robots.txt", "/llms.txt") else "application/xml; charset=utf-8")
         handler.send_header("Cache-Control", "public, max-age=3600")
         handler.send_header("Content-Length", str(len(body)))
         handler.end_headers()

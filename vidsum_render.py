@@ -421,15 +421,20 @@ _HL = {"zh": "zh-Hant"}
 
 
 def _art_url(a, lang):
-    return SITE + "/vidsum/article/" + urllib.parse.quote(pawed_bm.pretty_slug(a["slug"], a.get("title"))) + "?lang=" + lang
+    """Hebrew (the stored text) lives at the bare URL, every other edition at ?lang=xx"""
+    return SITE + "/vidsum/article/" + urllib.parse.quote(pawed_bm.pretty_slug(a["slug"], a.get("title"))) + ("" if lang == "he" else "?lang=" + lang)
+
+
+def _editions(a):
+    langs = ["he"] if a.get("blocks") else []
+    if a.get("en"):
+        langs.append("en")
+    return langs + [l for l, v in (a.get("tr") or {}).items() if v and l not in langs]
 
 
 def _hreflang(a):
     """alternate links to every language edition that exists (he is the stored text, en and tr[l] the translations) + x-default"""
-    langs = ["he"] if a.get("blocks") else []
-    if a.get("en"):
-        langs.append("en")
-    langs += [l for l, v in (a.get("tr") or {}).items() if v and l not in langs]
+    langs = _editions(a)
     if len(langs) < 2:
         return ""
     out = "".join(f'<link rel="alternate" hreflang="{_HL.get(l, l)}" href="{_art_url(a, l)}">' for l in langs)
@@ -439,7 +444,7 @@ def _hreflang(a):
 
 def render(a, latest=(), base="", disclaimer="", lang="he", platform="", audio="", moments=None):
     """a: article dict. latest: [{slug,title,topic,vid,channel}] newest first. base: URL prefix ('' on the server)."""
-    _hl_tags, _canon = _hreflang(a), _art_url(a, lang)       # before the English overlay replaces title and drops the edition keys
+    _hl_tags, _canon = _hreflang(a), _art_url(a, lang if lang in _editions(a) else "he")      # a language without its own edition shows English text: canonical = the Hebrew page, so it is not indexed as a duplicate       # before the English overlay replaces title and drops the edition keys
     en = lang != "he"                       # every non-Hebrew edition reads left to right and uses the English text until its own exists
     S = pawed_i18n.strings_for(lang, STR["en"]) if lang in pawed_i18n.ALL else STR["en" if en else "he"]
     translated = True
