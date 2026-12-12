@@ -80,6 +80,20 @@ def unsupported_numbers(art, transcript):
     return found[:6]
 
 
+def unsupported_names(art, transcript, description="", title=""):
+    """Latin-script proper nouns (a capitalised word or acronym) in the article that appear nowhere in the transcript, description or source title. Hint
+    for the claims check and the log; Hebrew transliterations cannot be matched, so only Latin tokens are tested."""
+    hay = ((transcript or "") + " " + (description or "") + " " + (title or "")).lower()
+    texts = [art.get("title") or "", art.get("standfirst") or ""] + list(art.get("key_points") or []) + [b.get("text") or "" for b in art.get("blocks") or []]
+    out = []
+    for t in texts:
+        for m in re.finditer(r"\b[A-Z][A-Za-z0-9]{2,}(?:[ -][A-Z][A-Za-z0-9]+)*", t):
+            w = m.group(0)
+            if w.lower() not in hay and all(p.lower() not in hay for p in re.split(r"[ -]", w) if len(p) > 2) and w not in out:
+                out.append(w)
+    return out[:8]
+
+
 def _words(s):
     return set(re.findall(r"[\w']{3,}", (s or "").lower()))
 
@@ -195,6 +209,8 @@ def validate_article(art, transcript, vid="", description=""):
         rec["arabic_letters"] = len(arabic)
         flagged = unsupported_numbers(art, transcript)
         rec["unsupported_numbers"] = [f[0] for f in flagged]
+        rec["unsupported_names"] = unsupported_names(art, transcript, description, art.get("src_title") or "")
+        rec["spaced_hyphens"] = sum(len(re.findall(r"\S\s-\s\S", txt)) for _l, txt in _all_fields(art))
         long_title = len(art.get("title") or "") > MAX_TITLE
         rec["long_title"] = long_title
         doc = {"title": art.get("title"), "standfirst": art.get("standfirst"), "key_points": art.get("key_points"),
@@ -221,7 +237,7 @@ def validate_article(art, transcript, vid="", description=""):
         rec["issues"] = [str(i)[:200] for i in (res.get("issues") or [])][:8]
         rec["applied"] = applied
         if transcript and rec.get("checker") == "gemini":
-            rec["claims"] = _claims_check(art, transcript, description)
+            rec["claims"] = _claims_check(art, transcript, description, rec.get("unsupported_names"))
     except Exception as e:
         rec["error"] = str(e)[:200]
     rec["changes"] = _diff(snap, art)
@@ -236,7 +252,7 @@ def validate_article(art, transcript, vid="", description=""):
 _FOREIGN = re.compile(r"[\u0400-\u04ff\u0600-\u06ff\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]")   # Cyrillic, Arabic, kana, CJK, Hangul
 
 
-def _claims_check(art, transcript, description):
+def _claims_check(art, transcript, description, suspects=None):
     """Claim-vs-transcript check (the audit showed the pass missed invented facts): one Gemini Flash call sees the article and the WHOLE transcript
     (+ the video description) and lists claims about people, roles, employers, places, years and numbers the sources contradict or never mention.
     Only 'invented'/'contradicted' findings with an exact replacement are applied (neutral wording); 'unverified' is logged only, because the writer
@@ -253,7 +269,7 @@ def _claims_check(art, transcript, description):
         "A claim supported by the description counts as supported. Ignore style, paraphrase and common-knowledge context.\n"
         "For invented or contradicted, give fix_old (EXACT substring of the article, at least 4 characters) and fix_new (a neutral replacement that removes the unsupported detail or states what the sources say; no dashes; same language as fix_old).\n"
         "Return JSON only: {\"findings\":[{\"claim\":\"...\",\"kind\":\"invented|contradicted|unverified\",\"evidence\":\"transcript words or 'none'\",\"fix_old\":\"...\",\"fix_new\":\"...\"}]}. Empty list when everything is supported.\n\n"
-        "ARTICLE:\n" + json.dumps(doc, ensure_ascii=False)[:30000] + "\n\nDESCRIPTION:\n" + (description or "none")[:2500] + "\n\nTRANSCRIPT:\n" + tr)
+        "SUSPECT TOKENS (Latin names or numbers of the article not found as text in the sources, check these first): " + ", ".join(suspects or []) + "\n\nARTICLE:\n" + json.dumps(doc, ensure_ascii=False)[:30000] + "\n\nDESCRIPTION:\n" + (description or "none")[:2500] + "\n\nTRANSCRIPT:\n" + tr)
     out = {"applied": 0, "unverified": [], "fixed": []}
     try:
         res = _gemini_check(prompt)

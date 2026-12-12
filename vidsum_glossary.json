@@ -31,5 +31,12 @@
  ],
  "Samera": [
   "Samera (a name, spell it exactly so)"
- ]
+ ],
+ "_global": {
+  "\\bAfD\\b|אפ.?די|אלטרנטיבה לגרמניה": "AfD (the German party, written AfD in Latin letters)",
+  "\\b1X\\b|וואן אקס": "1X (the robotics company, written 1X)",
+  "Skild": "Skild AI (the robotics company)",
+  "\\bElon\\b|אילון|אלון מאסק|\\bMusk\\b|מאסק": "Elon Musk is written אילון מאסק in Hebrew",
+  "Han Jun|Wonkwang|וונקוואנג": "Han Jun-ho; Wonkwang (exact spellings)"
+ }
 }

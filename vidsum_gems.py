@@ -457,8 +457,13 @@ def reels(slug, gemini=False):
         if not allr:
             return False, "no reels: " + "; ".join(errs)[:300]
         keep = []
+        def _same_topic(g, o):                                  # near-duplicate reels of one topic: overlapping words in the English title+summary (or the Hebrew ones)
+            def w(x):
+                return set(re.findall(r"[\w']{4,}", ((x.get("te") or x.get("t") or "") + " " + (x.get("sum_en") or x.get("sum") or "")).lower()))
+            a_, b_ = w(g), w(o)
+            return bool(a_ and b_) and len(a_ & b_) / min(len(a_), len(b_)) >= 0.6
         for g in sorted(allr, key=lambda g: -g["rk"]):
-            if all(g["pe"] <= o["ps"] or g["ps"] >= o["pe"] for o in keep):
+            if all(g["pe"] <= o["ps"] or g["ps"] >= o["pe"] for o in keep) and not any(_same_topic(g, o) for o in keep):
                 keep.append(g)
             if len(keep) >= 14:
                 break

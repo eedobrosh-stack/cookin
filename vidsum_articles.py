@@ -602,27 +602,37 @@ WRITER_RULES = (
     "(6) Never add a title, role, profession or affiliation (e.g. professor, minister, CEO, reporter for X) unless the transcript or description states it. When two spellings of a name compete, use the one the speaker says most often. "
     "(7) For a non-Hebrew source write natural, idiomatic Hebrew, never a literal word-for-word translation: use the established Hebrew term for the concept (e.g. barnebolig = דיור לילדים). Never transliterate a pun or wordplay; explain it in a few words. "
     "(8) A quote block must be a complete, grammatical sentence that reads cleanly; skip any fragment, garbled or half-heard line. "
+    "(9) Claim only what the transcript supports: add no year, name, number or comparison from your own knowledge (for example 'in 2020', a person's surname the speaker never says), and when the speaker is unsure or approximate (maybe, about, I think) say so in the text instead of stating it as fact. "
+    "(10) Never write a spaced hyphen ( - ) as a dash; compound names take an unspaced hyphen (סקסוניה-אנהלט), otherwise restructure the sentence. "
     "(5) The headline makes ONE specific point (at most 100 characters); never a list of topics, even for a banter, compilation or entertainment show. "
 )
 
 
-def _glossary(channel, title=""):
-    """Canonical name spellings for a channel (vidsum_glossary.json: {substring of channel: [lines]}) -> prompt text or ''."""
+def _glossary(channel, title="", transcript=""):
+    """Canonical name spellings -> prompt text or ''. vidsum_glossary.json: {substring of channel/title: [lines]} plus a shared "_global" section
+    {regex found in the transcript/title: line} applied to every article of every show."""
     try:
         with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "vidsum_glossary.json"), encoding="utf-8") as f:
             g = json.load(f)
     except Exception:
         return ""
     hay = ((channel or "") + " " + (title or "")).lower()
-    lines = [l for k, v in g.items() if k.lower() in hay for l in v]
-    return ("Known names for this show (use exactly these spellings): " + "; ".join(lines) + ".\n") if lines else ""
+    lines = [l for k, v in g.items() if k != "_global" and k.lower() in hay for l in v]
+    th = (title or "") + " " + (transcript or "")
+    for rx, line in (g.get("_global") or {}).items():
+        try:
+            if re.search(rx, th, re.I) and line not in lines:
+                lines.append(line)
+        except re.error:
+            pass
+    return ("Known names (use exactly these spellings): " + "; ".join(lines) + ".\n") if lines else ""
 
 
 def _text_prompt(title, channel, dur, transcript, retry=False):
     p = _prompt(title, channel, dur, retry).replace("the attached YouTube video", "the video whose transcript is below")
     p = p.replace("Return only JSON matching the schema.", "")
     return (p + "\nThe transcript is auto-generated Hebrew speech recognition and contains word errors: infer the intended words "
-            "from context and fix obvious mistakes (names, numbers), never copy garbled text.\n" + WRITER_RULES + _glossary(channel, title) +
+            "from context and fix obvious mistakes (names, numbers), never copy garbled text.\n" + WRITER_RULES + _glossary(channel, title, transcript) +
             "Return ONLY one valid JSON object, no markdown. Never use the ASCII double-quote character inside a string value (use ״ or single quotes instead), so the JSON stays valid. Shape:\n" + SCHEMA_HINT +
             "\n\nTRANSCRIPT (each line starts with its timestamp in brackets):\n" + transcript)
 
@@ -643,7 +653,7 @@ def _text_prompt_en(title, channel, dur, transcript, retry=False):
         p = p.replace(a, b)
     return (p + "\nWrite everything in English (names in their original English spelling). The topic and topics values must be copied EXACTLY, in Hebrew, from the allowed section list. "
             "The transcript is automatic speech recognition and contains word errors: infer the intended words from context and fix obvious mistakes "
-            "(names, numbers), never copy garbled text.\n" + WRITER_RULES + _glossary(channel, title) +
+            "(names, numbers), never copy garbled text.\n" + WRITER_RULES + _glossary(channel, title, transcript) +
             "\nReturn ONLY one valid JSON object, no markdown. Never use the ASCII double-quote character inside a string value (use single quotes instead), so the JSON stays valid. Shape:\n" + SCHEMA_HINT
             + "\n\nTRANSCRIPT (each line starts with its timestamp in brackets):\n" + transcript)
 
