@@ -57,6 +57,7 @@ def _tok_log(model, tin, tout):
 
 PUBLIC_DAILY_CAP = 15                    # non-admin submissions per day (admin unlimited)
 MAX_ACTIVE = 8
+NEWS_CAP = 700                           # rows in /api/vidsum/news (newest first); ?all=1 returns every article
 ACCENT = "#2c5f7c"
 HEADNOTE = "Summarized by Pawed (by Mr. Brosh)"
 
@@ -1170,7 +1171,7 @@ def submit(url, admin, engine=DEFAULT_ENGINE, source=None, owner=None):
                 cur["priority"] = time.strftime("%Y-%m-%d %H:%M:%S")
                 _save_jobs(jobs)
             return 200, {"ok": True, "id": vid, "status": cur["status"]}
-        active = sum(1 for j in jobs.values() if j.get("status") in ("queued", "running"))
+        active = sum(1 for j in jobs.values() if j.get("status") in ("queued", "running") and (admin or not j.get("source")))   # a visitor's limit counts hand-added episodes only: the watched-source backlog (RSS intake) must not lock them out with "busy"
         waiting = sum(1 for j in jobs.values() if j.get("status") == "needs_transcript")
         if (active >= MAX_ACTIVE and not admin) or waiting >= MAX_WAITING:
             return 429, {"ok": False, "error": "busy, try again in a few minutes"}
@@ -4770,6 +4771,9 @@ def handle_get(handler, path, qs):
             pick = _roster_cookie(handler, True)
             if pick:                                         # the topics picker adds to the feed, never replaces it: picked sources come first
                 items = [i for i in items if i.get("source_id") in pick] + [i for i in items if i.get("source_id") not in pick]
+            if len(items) > NEWS_CAP and (qs.get("all") or [""])[0] != "1":      # the homepage needs the newest stories, not the whole archive: 2000 rows were a 4 MB / 1 MB-brotli first load
+                keep = {i["slug"] for i in sorted(items, key=lambda i: i.get("rk") or i.get("released") or "", reverse=True)[:NEWS_CAP]}
+                items = [i for i in items if i["slug"] in keep]
             handler._json({"ok": True, "topics": [t for t in TOPICS if t not in gone], "items": items, "personal": personal,
                            "me": ({"name": user.get("name") or user.get("email")} if user and user.get("id") != "admin-token" else None),
                            "platform": viewer_platform(handler, user)})
