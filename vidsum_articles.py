@@ -1781,7 +1781,7 @@ def add_local_rank(items):
     return items
 
 
-def visible_news_items(handler, qs, user, ul):
+def visible_news_items(handler, qs, user, ul, il=None):
     """The articles THIS viewer may see (same rules as the homepage feed): private sources stay private, Hebrew-audio hidden outside Israel, switched-off sections removed."""
     items = news_items()
     for i in items:
@@ -1799,7 +1799,7 @@ def visible_news_items(handler, qs, user, ul):
     if vis is None and user and user.get("admin") and user.get("id") != "admin-token":
         owners = {c["id"]: c.get("owner_id") for c in _load_ch()["channels"]}
         items = [i for i in items if not owners.get(i["source_id"]) and not i.get("submitted_by")]
-    if not show_il(handler, qs, user):
+    if not (show_il(handler, qs, user) if il is None else il):
         items = [i for i in items if i.get("lang") != "he"]
     if ul != "he":
         items = [i for i in items if i.get("title_en")]          # no English title yet: do not show a Hebrew headline to a non-Hebrew reader
@@ -1856,6 +1856,40 @@ def dedupe_episodes(items):
 
 _NEWS_C = {"t": 0.0, "items": None}
 _NEWS_LOCK = threading.Lock()
+_IDX_USED = {}                                      # viewer classes seen recently -> (user, lang, show_il, last use); the warm loop rebuilds these
+def _idx_build(user, ul, il):
+    import pawed_index
+    items = visible_news_items(None, {}, user, ul, il)
+    by = {i["slug"]: i for i in items}
+    ents = pawed_index.entries_for(set(by), ul)
+    if len(_IDX_C) > 60:
+        _IDX_C.clear()
+    _IDX_C[(ul, (user or {}).get("id"), il)] = (time.time(), ents, by)
+    return ents, by
+
+
+def _idx_warm_loop():
+    """Pre-build the Index entry lists in the background so no visitor waits for the 5-10 s cold build: the main audiences at start, then every
+    viewer class used in the last 20 minutes, every 40 s (the feed itself refreshes every 30 s)."""
+    seeds = [("he", True), ("en", True), ("en", False)]
+    time.sleep(20)
+    while True:
+        try:
+            now = time.time()
+            todo = {(ul, None, il): None for ul, il in seeds}
+            for k, (u, ul, il, t) in list(_IDX_USED.items()):
+                if now - t < 1200:
+                    todo[k] = u
+                else:
+                    _IDX_USED.pop(k, None)
+            for (ul, uid, il), u in todo.items():
+                _idx_build(u, ul, il)
+                time.sleep(1)                               # one class at a time, leave the CPU to the requests
+        except Exception as e:
+            print("idx warm:", e)
+        time.sleep(40)
+
+
 _IDX_E = {}                                         # /api/vidsum/index/entry responses
 _IDX_C = {}                                         # /api/vidsum/index responses by (lang, user, show_il, feed build)
 _NEWS_SEM = threading.BoundedSemaphore(8)          # at most 8 homepage-feed responses being assembled at once (a restart makes every open page re-request it together)
@@ -2852,6 +2886,7 @@ def start_background():
     vidsum_gems.start()
     import pawed_index
     pawed_index.start()
+    threading.Thread(target=_idx_warm_loop, daemon=True).start()
 
 
 def podcast_hours():
@@ -4465,17 +4500,14 @@ def handle_get(handler, path, qs):
         import pawed_index
         user = current_user(handler)
         ul = request_lang(handler, qs)
-        ck = (ul, (user or {}).get("id"), bool(show_il(handler, qs, user)), _NEWS_C["t"])
+        il = bool(show_il(handler, qs, user))
+        ck = (ul, (user or {}).get("id"), il)
+        _IDX_USED[ck] = (user, ul, il, time.time())
         hit = _IDX_C.get(ck)
-        if hit and time.time() - hit[0] < 120:                  # same viewer class + same feed build: the entry list is identical, skip rebuilding it
+        if hit and time.time() - hit[0] < 600:                  # kept fresh by _idx_warm_loop; only the first visit of a viewer class builds inline
             ents, by = hit[1], hit[2]
         else:
-            items = visible_news_items(handler, qs, user, ul)
-            by = {i["slug"]: i for i in items}
-            ents = pawed_index.entries_for(set(by), ul)
-            if len(_IDX_C) > 40:
-                _IDX_C.clear()
-            _IDX_C[ck] = (time.time(), ents, by)
+            ents, by = _idx_build(user, ul, il)
         nart = len(by)
         ek = (ck, path, (qs.get("q") or [""])[0], (qs.get("id") or [""])[0], (qs.get("offset") or ["0"])[0], (qs.get("limit") or ["25"])[0])
         if path == "/api/vidsum/index/entry":
