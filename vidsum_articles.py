@@ -1864,13 +1864,19 @@ def _idx_build(user, ul, il):
     ents = pawed_index.entries_for(set(by), ul)
     if len(_IDX_C) > 60:
         _IDX_C.clear()
-    _IDX_C[(ul, (user or {}).get("id"), il)] = (time.time(), ents, by)
+    _IDX_C[(ul, (user or {}).get("id"), il)] = (time.time(), ents, by, _idx_sig())
     return ents, by
+
+
+def _idx_sig():
+    """Changes when an article is added or edited (same idea as pawed_index.build's signature)."""
+    items = _article_index()
+    return (len(items), max((a.get("created") or "" for a in items), default=""), sum(1 for a in items if (a.get("ent") or {}).get("llm")))
 
 
 def _idx_warm_loop():
     """Pre-build the Index entry lists in the background so no visitor waits for the 5-10 s cold build: the main audiences at start, then every
-    viewer class used in the last 20 minutes, every 40 s (the feed itself refreshes every 30 s)."""
+    viewer class used in the last 20 minutes. Checked every 2 min; rebuilt only when an article was added or edited, or the list is 8 min old."""
     seeds = [("he", True), ("en", True), ("en", False)]
     time.sleep(20)
     while True:
@@ -1882,12 +1888,16 @@ def _idx_warm_loop():
                     todo[k] = u
                 else:
                     _IDX_USED.pop(k, None)
+            sig = _idx_sig()
             for (ul, uid, il), u in todo.items():
+                h = _IDX_C.get((ul, uid, il))
+                if h and h[3] == sig and now - h[0] < 480:   # nothing new and still well inside the 10 min life: skip the rebuild
+                    continue
                 _idx_build(u, ul, il)
                 time.sleep(1)                               # one class at a time, leave the CPU to the requests
         except Exception as e:
             print("idx warm:", e)
-        time.sleep(40)
+        time.sleep(120)
 
 
 _IDX_E = {}                                         # /api/vidsum/index/entry responses
