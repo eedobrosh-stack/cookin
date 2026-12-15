@@ -2945,6 +2945,42 @@ def _trim_loop():
             return
 
 
+_MEMEV = []
+
+
+def _rss_mb():
+    with open("/proc/self/statm") as f:
+        return int(f.read().split()[1]) * os.sysconf("SC_PAGE_SIZE") // 1048576
+
+
+def _mem_watch():
+    """Every 3 s: when RSS jumps 150 MB+ or passes 1.5 GB, record what every busy thread is doing (innermost frames) so a spike has a culprit."""
+    last = 0
+    time.sleep(30)
+    while True:
+        try:
+            r = _rss_mb()
+            if last and (r - last >= 150 or (r >= 1500 and r - last >= 40)):
+                names = {t.ident: t.name for t in threading.enumerate()}
+                st = []
+                for tid, fr in sys._current_frames().items():
+                    if tid == threading.get_ident():
+                        continue
+                    f, chain = fr, []
+                    while f and len(chain) < 4:
+                        chain.append("%s:%s:%d" % (os.path.basename(f.f_code.co_filename), f.f_code.co_name, f.f_lineno))
+                        f = f.f_back
+                    if chain[0].split(":")[1] in ("wait", "sleep", "select", "accept", "_wait_for_tstate_lock", "get", "acquire", "readinto", "recv_into", "serve_forever"):
+                        continue
+                    st.append(" < ".join(chain))
+                _MEMEV.append({"at": time.strftime("%H:%M:%S"), "rss": r, "jump": r - last, "busy": st[:6]})
+                del _MEMEV[:-12]
+            last = r
+        except Exception:
+            pass
+        time.sleep(3)
+
+
 def _cpu_loop():
     while True:
         time.sleep(60)
@@ -2974,6 +3010,7 @@ def cpu_report():
 def start_background():
     threading.Thread(target=_cpu_loop, daemon=True, name="cpu-sampler").start()
     threading.Thread(target=_trim_loop, daemon=True, name="malloc-trim").start()
+    threading.Thread(target=_mem_watch, daemon=True, name="mem-watch").start()
     resume_stuck()
     threading.Thread(target=_migrate_lifestyle, daemon=True).start()
     threading.Thread(target=backfill, daemon=True).start()
@@ -3312,7 +3349,7 @@ def health_report(qs=None):
         log(f"health: source/article check failed: {str(e)[:120]}")
     rep = {"ok": True, "sources": n_src, "sources_hwm": hwm, "hours_since_article": None if hrs is None else round(hrs, 1), "now": time.strftime("%Y-%m-%d %H:%M:%S"), "uptime_min": int((time.time() - _BOOT) / 60), "rss_mb": rss, "peak_mb": peak,
             "disk_free_mb": du.free // 1048576, "disk_used_mb": du.used // 1048576, "log_mb": round(os.path.getsize(multiuser.LOG_PATH) / 1048576, 1) if os.path.exists(multiuser.LOG_PATH) else 0,
-            "threads": sorted({t.name for t in threading.enumerate()})[:30], "thread_count": threading.active_count(), "cpu": cpu_report(),
+            "threads": sorted({t.name for t in threading.enumerate()})[:30], "thread_count": threading.active_count(), "cpu": cpu_report(), "mem_events": list(_MEMEV),
             "last": {"yt_pass": last("vidsum yt-api pass"), "rss_found": last("vidsum rss:"), "translate": last("vidsum translate"), "done": last(" DONE "),
                      "quota": last("caption service QUOTA")},
             "jobs": jobs, "translate_pending": vidsum_translate.pending(), "translate_lang_pending": vidsum_translate.pending_langs(), "hours": hours, "log_lines": len(lines),
