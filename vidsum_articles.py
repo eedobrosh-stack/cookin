@@ -1856,6 +1856,7 @@ def dedupe_episodes(items):
 
 _NEWS_C = {"t": 0.0, "items": None}
 _NEWS_LOCK = threading.Lock()
+_IDX_C = {}                                         # /api/vidsum/index responses by (lang, user, show_il, feed build)
 _NEWS_SEM = threading.BoundedSemaphore(8)          # at most 8 homepage-feed responses being assembled at once (a restart makes every open page re-request it together)
 NEWS_TTL = 30
 NEWS_RATE = (8, 60)                                # per IP: 8 feed requests per 60 s (a page load makes 1-2)
@@ -4463,11 +4464,20 @@ def handle_get(handler, path, qs):
         import pawed_index
         user = current_user(handler)
         ul = request_lang(handler, qs)
+        ck = (ul, (user or {}).get("id"), bool(show_il(handler, qs, user)), _NEWS_C["t"])
+        hit = _IDX_C.get(ck) if path == "/api/vidsum/index" else None
+        if hit and time.time() - hit[0] < 120:                  # same viewer class + same feed build: the 16k-entry list is identical, skip rebuilding it
+            handler._json(hit[1])
+            return True
         items = visible_news_items(handler, qs, user, ul)
         by = {i["slug"]: i for i in items}
         ents = pawed_index.entries_for(set(by), ul)
         if path == "/api/vidsum/index":
-            handler._json({"ok": True, "lang": ul, "entries": ents, "articles": len(by)}, )
+            resp = {"ok": True, "lang": ul, "entries": ents, "articles": len(by)}
+            if len(_IDX_C) > 40:
+                _IDX_C.clear()
+            _IDX_C[ck] = (time.time(), resp)
+            handler._json(resp)
             return True
         qtext = (qs.get("q") or [""])[0].strip()
         corrected = ""
