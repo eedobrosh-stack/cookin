@@ -1067,7 +1067,29 @@ class Handler(SimpleHTTPRequestHandler):
         "/jarcud-cat.png": ("jarcud-cat.png", "image/png"),
     }
 
+    _BLOCK_UA = re.compile(r"ExaSearchBot|Bytespider|PetalBot|MJ12bot|SemrushBot|AhrefsBot|DataForSeoBot|ImagesiftBot|Timpibot", re.I)
+    _BOT_SEM = threading.BoundedSemaphore(3)       # crawlers share 3 slots on the heavy paths; a crawl flood used to OOM the 2 GB instance
+
+    def _refuse(self, code, retry=60):
+        self.send_response(code); self.send_header("Retry-After", str(retry)); self.send_header("Content-Length", "0"); self.send_header("Connection", "close")
+        self.end_headers(); self.close_connection = True
+
     def do_GET(self):
+        p = self.path.split("?")[0]
+        if p != "/healthz" and p not in ("/robots.txt", "/sitemap.xml"):
+            ua = self.headers.get("User-Agent") or ""
+            if self._BLOCK_UA.search(ua):
+                return self._refuse(429, 3600)
+            if traffic.is_bot_ua(ua) and (p.startswith(("/vidsum/article/", "/a/", "/reel/", "/moment/", "/r/")) or p.startswith("/api/vidsum/")):
+                if not self._BOT_SEM.acquire(blocking=False):
+                    return self._refuse(429, 60)
+                try:
+                    return self._do_get()
+                finally:
+                    self._BOT_SEM.release()
+        return self._do_get()
+
+    def _do_get(self):
         p = self.path.split("?")[0]
         if p == "/healthz":                       # Render's health check arrives with Host: pawed.io, so answer before the host filter
             self._json({"ok": True})

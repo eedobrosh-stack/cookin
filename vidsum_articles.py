@@ -3358,7 +3358,11 @@ def _geo_preview(qs):
 
 
 SITE = "https://pawed.io"
-ROBOTS_TXT = """User-agent: *
+ROBOTS_TXT = """User-agent: ExaBot
+User-agent: ExaSearchBot
+Disallow: /
+
+User-agent: *
 Allow: /
 Disallow: /api/
 Disallow: /auth/
