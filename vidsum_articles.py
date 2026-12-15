@@ -2869,7 +2869,7 @@ def _migrate_lifestyle():
     log(f"vidsum lifestyle -> health: {n} articles migrated")
 
 
-_CPU = {"prev": {}, "hist": [], "t": 0.0}
+_CPU = {"prev": {}, "hist": [], "t": 0.0, "peak": {}}
 _CPU_TICK = os.sysconf("SC_CLK_TCK") if hasattr(os, "sysconf") else 100
 
 
@@ -2911,6 +2911,11 @@ def _cpu_sample():
     _CPU["prev"], _CPU["t"] = cur, now
     if wall > 0:
         _CPU["hist"].append((now, wall, delta))
+        stamp = time.strftime("%H:%M", time.localtime(now))
+        for k, v in delta.items():                         # busiest single sample per job since boot (a short spike hides in the average)
+            if v / wall > _CPU["peak"].get(k, (0, ""))[0]:
+                _CPU["peak"][k] = (v / wall, stamp)
+        _CPU["peak"]["_all"] = max(_CPU["peak"].get("_all", (0, "")), (sum(delta.values()) / wall, stamp))
         del _CPU["hist"][:-30]
 
 
@@ -2934,7 +2939,10 @@ def cpu_report():
         for k, v in d.items():
             tot[k] = tot.get(k, 0.0) + v
     return {"window_min": round(wall / 60, 1), "total_cpu": round(sum(tot.values()) / wall, 2),
-            "top": [{"thread": k, "cpu": round(v / wall, 3)} for k, v in sorted(tot.items(), key=lambda x: -x[1])[:12]]}
+            "top": [{"thread": k, "cpu": round(v / wall, 3), "peak_min": round(_CPU["peak"].get(k, (0, ""))[0], 2), "peak_at": _CPU["peak"].get(k, (0, ""))[1]}
+                    for k, v in sorted(tot.items(), key=lambda x: -x[1])[:12]],
+            "peak_total": {"cpu": round(_CPU["peak"].get("_all", (0, ""))[0], 2), "at": _CPU["peak"].get("_all", (0, ""))[1]},
+            "peaks_by_job": [{"thread": k, "peak_min": round(v[0], 2), "at": v[1]} for k, v in sorted(_CPU["peak"].items(), key=lambda x: -x[1][0]) if k != "_all"][:8]}
 
 
 def start_background():
