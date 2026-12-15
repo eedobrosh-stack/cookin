@@ -1856,6 +1856,7 @@ def dedupe_episodes(items):
 
 _NEWS_C = {"t": 0.0, "items": None}
 _NEWS_LOCK = threading.Lock()
+_IDX_E = {}                                         # /api/vidsum/index/entry responses
 _IDX_C = {}                                         # /api/vidsum/index responses by (lang, user, show_il, feed build)
 _NEWS_SEM = threading.BoundedSemaphore(8)          # at most 8 homepage-feed responses being assembled at once (a restart makes every open page re-request it together)
 NEWS_TTL = 30
@@ -4465,17 +4466,23 @@ def handle_get(handler, path, qs):
         user = current_user(handler)
         ul = request_lang(handler, qs)
         ck = (ul, (user or {}).get("id"), bool(show_il(handler, qs, user)), _NEWS_C["t"])
-        hit = _IDX_C.get(ck) if path != "/api/vidsum/index/entry" else None
+        hit = _IDX_C.get(ck)
         if hit and time.time() - hit[0] < 120:                  # same viewer class + same feed build: the entry list is identical, skip rebuilding it
-            ents, nart = hit[1], hit[2]
+            ents, by = hit[1], hit[2]
         else:
             items = visible_news_items(handler, qs, user, ul)
             by = {i["slug"]: i for i in items}
-            ents, nart = pawed_index.entries_for(set(by), ul), len(by)
-            if path != "/api/vidsum/index/entry":
-                if len(_IDX_C) > 40:
-                    _IDX_C.clear()
-                _IDX_C[ck] = (time.time(), ents, nart)
+            ents = pawed_index.entries_for(set(by), ul)
+            if len(_IDX_C) > 40:
+                _IDX_C.clear()
+            _IDX_C[ck] = (time.time(), ents, by)
+        nart = len(by)
+        ek = (ck, path, (qs.get("q") or [""])[0], (qs.get("id") or [""])[0], (qs.get("offset") or ["0"])[0], (qs.get("limit") or ["25"])[0])
+        if path == "/api/vidsum/index/entry":
+            eh = _IDX_E.get(ek)
+            if eh and time.time() - eh[0] < 300:
+                handler._json(eh[1], eh[2])
+                return True
         if path == "/api/vidsum/index":
             # the page lists and suggests only entries that cover 2+ articles; one-article names (11k of 16k) are found by typed search or /suggest
             handler._json({"ok": True, "lang": ul, "entries": [e for e in ents if e["n"] >= 2], "articles": nart, "trimmed": True})
@@ -4525,7 +4532,11 @@ def handle_get(handler, path, qs):
             sn = pawed_index.snippet(r["slug"], terms, prefer_he=(ul == "he"))
             if sn:
                 r["snip"], r["hl"] = sn["t"], sn["hl"]
-        handler._json({"ok": True, "lang": ul, "entry": info, "articles": rows, "total": total, "offset": off})
+        resp = {"ok": True, "lang": ul, "entry": info, "articles": rows, "total": total, "offset": off}
+        if len(_IDX_E) > 300:
+            _IDX_E.clear()
+        _IDX_E[ek] = (time.time(), resp, 200)
+        handler._json(resp)
         return True
     if path == "/api/vidsum/reelfeed":                    # fullscreen viewer: the next reels (2 per episode; same language + category, English can show up anywhere)
         import vidsum_deck
