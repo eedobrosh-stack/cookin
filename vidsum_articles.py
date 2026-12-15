@@ -2929,6 +2929,22 @@ def _cpu_sample():
         del _CPU["hist"][:-30]
 
 
+def _trim_loop():
+    """Give freed memory back to the OS every 30 s. Python frees into a fragmented glibc heap, so RSS stayed ~350 MB above the live data and a
+    burst (a crawl, a big translation batch) pushed the 2 GB instance into an OOM kill; malloc_trim(0) returned that in one call."""
+    try:
+        import ctypes
+        libc = ctypes.CDLL("libc.so.6")
+    except Exception:
+        return
+    while True:
+        time.sleep(30)
+        try:
+            libc.malloc_trim(0)
+        except Exception:
+            return
+
+
 def _cpu_loop():
     while True:
         time.sleep(60)
@@ -2957,6 +2973,7 @@ def cpu_report():
 
 def start_background():
     threading.Thread(target=_cpu_loop, daemon=True, name="cpu-sampler").start()
+    threading.Thread(target=_trim_loop, daemon=True, name="malloc-trim").start()
     resume_stuck()
     threading.Thread(target=_migrate_lifestyle, daemon=True).start()
     threading.Thread(target=backfill, daemon=True).start()
