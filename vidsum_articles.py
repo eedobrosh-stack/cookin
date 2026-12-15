@@ -2869,7 +2869,76 @@ def _migrate_lifestyle():
     log(f"vidsum lifestyle -> health: {n} articles migrated")
 
 
+_CPU = {"prev": {}, "hist": [], "t": 0.0}
+_CPU_TICK = os.sysconf("SC_CLK_TCK") if hasattr(os, "sysconf") else 100
+
+
+def _thread_label(t, frames):
+    """A readable name for a thread: web requests grouped, background loops named by the module + function they run."""
+    if "process_request_thread" in t.name:
+        return "web requests"
+    f = frames.get(t.ident)
+    bottom = []
+    while f:
+        bottom.append(f)
+        f = f.f_back
+    for fr in reversed(bottom):                           # the first frame past threading's own bootstrap
+        mod = os.path.basename(fr.f_code.co_filename)
+        if mod != "threading.py":
+            return "%s:%s" % (mod.replace(".py", ""), fr.f_code.co_name)
+    return t.name
+
+
+def _cpu_sample():
+    """CPU seconds used per thread since the last sample (Linux /proc), grouped by label."""
+    now = time.time()
+    frames = sys._current_frames()
+    cur, by_id = {}, {t.native_id: t for t in threading.enumerate()}
+    for tid, t in by_id.items():
+        try:
+            with open("/proc/self/task/%s/stat" % tid) as f:
+                parts = f.read().rsplit(")", 1)[1].split()
+            cur[tid] = (int(parts[11]) + int(parts[12])) / _CPU_TICK       # utime + stime
+        except Exception:
+            continue
+    delta = {}
+    for tid, v in cur.items():
+        d = v - _CPU["prev"].get(tid, v if _CPU["t"] else 0.0)
+        if d > 0:
+            lab = _thread_label(by_id[tid], frames)
+            delta[lab] = delta.get(lab, 0.0) + d
+    wall = now - _CPU["t"] if _CPU["t"] else 0.0
+    _CPU["prev"], _CPU["t"] = cur, now
+    if wall > 0:
+        _CPU["hist"].append((now, wall, delta))
+        del _CPU["hist"][:-30]
+
+
+def _cpu_loop():
+    while True:
+        time.sleep(60)
+        try:
+            _cpu_sample()
+        except Exception as e:
+            print("cpu sample:", e)
+
+
+def cpu_report():
+    """Share of one CPU each thread group used over the last ~30 min (1.0 = a whole CPU), heaviest first."""
+    h = _CPU["hist"]
+    if not h:
+        return {"note": "sampling, check again in a minute or two"}
+    wall = sum(w for _, w, _ in h)
+    tot = {}
+    for _, _, d in h:
+        for k, v in d.items():
+            tot[k] = tot.get(k, 0.0) + v
+    return {"window_min": round(wall / 60, 1), "total_cpu": round(sum(tot.values()) / wall, 2),
+            "top": [{"thread": k, "cpu": round(v / wall, 3)} for k, v in sorted(tot.items(), key=lambda x: -x[1])[:12]]}
+
+
 def start_background():
+    threading.Thread(target=_cpu_loop, daemon=True, name="cpu-sampler").start()
     resume_stuck()
     threading.Thread(target=_migrate_lifestyle, daemon=True).start()
     threading.Thread(target=backfill, daemon=True).start()
@@ -3208,7 +3277,7 @@ def health_report(qs=None):
         log(f"health: source/article check failed: {str(e)[:120]}")
     rep = {"ok": True, "sources": n_src, "sources_hwm": hwm, "hours_since_article": None if hrs is None else round(hrs, 1), "now": time.strftime("%Y-%m-%d %H:%M:%S"), "uptime_min": int((time.time() - _BOOT) / 60), "rss_mb": rss, "peak_mb": peak,
             "disk_free_mb": du.free // 1048576, "disk_used_mb": du.used // 1048576, "log_mb": round(os.path.getsize(multiuser.LOG_PATH) / 1048576, 1) if os.path.exists(multiuser.LOG_PATH) else 0,
-            "threads": sorted({t.name for t in threading.enumerate()})[:30], "thread_count": threading.active_count(),
+            "threads": sorted({t.name for t in threading.enumerate()})[:30], "thread_count": threading.active_count(), "cpu": cpu_report(),
             "last": {"yt_pass": last("vidsum yt-api pass"), "rss_found": last("vidsum rss:"), "translate": last("vidsum translate"), "done": last(" DONE "),
                      "quota": last("caption service QUOTA")},
             "jobs": jobs, "translate_pending": vidsum_translate.pending(), "translate_lang_pending": vidsum_translate.pending_langs(), "hours": hours, "log_lines": len(lines),
