@@ -320,6 +320,13 @@ function suggest(){
     list = ENT.map(e=>{ const ws = (e.l+' '+(e.a||'')).split(/[^\p{L}\p{N}]+/u).map(norm).filter(w=>w.length>=3); const d = Math.min(9,...ws.map(w=>lev(w,q))); return [d<=tol?4+d:9,e]; }).filter(x=>x[0]<9);
   }
   SUG = list.sort((x,y)=>x[0]-y[0] || y[1].n-x[1].n).slice(0,8).map(x=>x[1]); SEL = -1;
+  showSug();
+  if(SUG.length<8 && q.length>=2){ clearTimeout(SUGT); SUGT = setTimeout(()=>fetch('/api/vidsum/index/suggest?q='+encodeURIComponent(raw)).then(r=>r.json()).then(j=>{    // one-article names are not in the list: ask the server
+    if($('q').value.trim()!==raw || !j.entries) return;
+    const have = new Set(SUG.map(e=>e.id)); SUG = SUG.concat(j.entries.filter(e=>!have.has(e.id))).slice(0,8); showSug(); }).catch(()=>{}), 200); }
+}
+let SUGT = 0;
+function showSug(){
   $('sug').hidden = !SUG.length;
   $('sug').innerHTML = SUG.map((e,i)=>'<div class="sg" data-i="'+i+'"><b>'+esc(e.l)+'</b>'+(e.a?' <small>'+esc(e.a)+'</small>':'')+'<span class="ixt">'+esc(e.t.join(' · '))+' ('+e.n+')</span></div>').join('');
   $('sug').querySelectorAll('.sg').forEach(d=>d.onmousedown=ev=>{ ev.preventDefault(); pick(+d.dataset.i); });
