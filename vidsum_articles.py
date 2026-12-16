@@ -206,6 +206,17 @@ def _articles():
     return out
 
 
+def _article_file(slug):
+    """One full article by slug, read straight from its file (the callers that only need one must not parse all of them)."""
+    if not slug or "/" in slug or ".." in slug:
+        return None
+    try:
+        with open(os.path.join(ART_DIR, slug + ".json"), encoding="utf-8") as f:
+            return json.load(f)
+    except Exception:
+        return None
+
+
 _IDX_FILES = {}                                   # file name -> ((mtime_ns, size), slim article)
 _IDX = {"sig": None, "items": []}
 _IDX_LOCK = threading.Lock()
@@ -228,6 +239,9 @@ def _slim(a):
 def _article_index():
     """Slim copies of every article, newest release first. Cached: a file is read again only when its mtime or size changed. Read-only: callers
     that rewrite an article use _articles() (the full ones)."""
+    now = time.time()
+    if _IDX["items"] and now - _IDX.get("chk", 0) < 1.5:      # listdir + stat of every file on each of the many calls per request was the cost
+        return _IDX["items"]
     try:
         names = sorted(n for n in os.listdir(ART_DIR) if n.endswith(".json"))
     except OSError:
@@ -242,6 +256,7 @@ def _article_index():
     sig = tuple(sig)
     with _IDX_LOCK:
         if _IDX["sig"] == sig:
+            _IDX["chk"] = now
             return _IDX["items"]
         files, items = {}, []
         for n, mt, sz in sig:
@@ -258,7 +273,7 @@ def _article_index():
         items.sort(key=_rel, reverse=True)
         _IDX_FILES.clear()
         _IDX_FILES.update(files)
-        _IDX["sig"], _IDX["items"] = sig, items
+        _IDX["sig"], _IDX["items"], _IDX["chk"] = sig, items, now
         return items
 
 
@@ -2143,7 +2158,7 @@ def source_plus(uid):
 
 def rate_article(uid, slug, rating, remove_source=False):
     """rating 1 = thumbs up (toggles off when sent again), -1 = thumbs down; remove_source switches the article's podcast off for this user."""
-    a = next((x for x in _articles() if x.get("slug") == slug), None)
+    a = _article_file(slug)
     if not a:
         raise ValueError("unknown article")
     sid = str(a.get("source_id") or "")
@@ -5068,7 +5083,7 @@ def handle_get(handler, path, qs):
             handler._json({"error": "forbidden"}, 403)
         else:
             handler._json({"ok": True, "queue": relay_queue(int((qs.get("limit") or ["15"])[0])),
-                           "need_dates": [a["vid"] for a in _articles() if a.get("vid") and not a.get("published_at") and a.get("kind") != "rss"][:25]})
+                           "need_dates": [a["vid"] for a in _article_index() if a.get("vid") and not a.get("published_at") and a.get("kind") != "rss"][:25]})
         return True
     if path == "/api/vidsum/diag":
         user = current_user(handler)
@@ -5411,7 +5426,7 @@ def handle_post(handler, path, req):
             handler._json({"error": "forbidden"}, 403)
             return True
         slug, prim = str(req.get("slug") or ""), req.get("topic")
-        a = next((x for x in _articles() if x.get("slug") == slug), None)
+        a = _article_file(slug)
         if not a or prim not in TOPICS:
             handler._json({"ok": False, "error": "unknown article or topic"}, 400)
             return True
