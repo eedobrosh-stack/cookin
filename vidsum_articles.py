@@ -5017,7 +5017,7 @@ def handle_get(handler, path, qs):
         return True
     if path == "/api/vidsum/articles":
         handler._json({"ok": True, "articles": [
-            {k: a.get(k) for k in ("slug", "title", "subtitle", "vid", "channel", "created")} for a in _articles()]})
+            {k: a.get(k) for k in ("slug", "title", "subtitle", "vid", "channel", "created")} for a in _article_index()]})
         return True
     if path == "/api/vidsum/relay/sources":
         user = current_user(handler)
@@ -5034,7 +5034,7 @@ def handle_get(handler, path, qs):
             handler._json({"error": "forbidden"}, 403)
         else:
             rows = []
-            for a in sorted(_articles(), key=lambda x: x.get("published_at") or x.get("created") or "", reverse=True):
+            for a in sorted(_article_index(), key=lambda x: x.get("published_at") or x.get("created") or "", reverse=True):
                 lk = a.get("links") or {}
                 if not (lk.get("spotify") or lk.get("apple") or lk.get("youtube")) and a.get("kind") != "rss" and not a.get("url"):
                     continue
@@ -5055,7 +5055,7 @@ def handle_get(handler, path, qs):
             need_yt = (qs.get("need") or [""])[0] == "youtube"
             old3 = time.strftime("%Y-%m-%d", time.localtime(time.time() - 3 * 86400))
             old30 = time.strftime("%Y-%m-%d", time.localtime(time.time() - 30 * 86400))
-            for a in sorted(_articles(), key=lambda x: x.get("published_at") or x.get("created") or "", reverse=True):
+            for a in sorted(_article_index(), key=lambda x: x.get("published_at") or x.get("created") or "", reverse=True):
                 lk = a.get("links") or {}
                 if need_yt:                       # podcast episodes still without a YouTube video: retry every 3 days for a month
                     if a.get("kind") != "rss" or lk.get("youtube") or not a.get("vid"):
