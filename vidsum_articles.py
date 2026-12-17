@@ -228,6 +228,11 @@ def _slim(a):
     A full article (blocks + 'en' blocks) is tens of KB of Python objects; 200 of them parsed on every call is what ran the 512 MB instance out of memory."""
     s = {k: v for k, v in a.items() if k not in _SLIM_DROP}
     s["_min"] = _length_min(a)
+    e = a.get("ent")
+    if isinstance(e, dict):                             # keywords and names repeat across thousands of articles: one shared string each instead of a copy per article
+        _i = sys.intern
+        s["ent"] = {k: ([_i(x) if isinstance(x, str) else ({kk: (_i(vv) if isinstance(vv, str) else vv) for kk, vv in x.items()} if isinstance(x, dict) else x) for x in v]
+                        if isinstance(v, list) else v) for k, v in e.items()}
     en = a.get("en")
     if en:
         s["en"] = {"title": en.get("title", ""), "lead": en.get("lead", ""), "standfirst": en.get("standfirst", ""), "original": bool(en.get("original"))}
