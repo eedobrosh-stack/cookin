@@ -308,12 +308,15 @@ def nodash(s):
 
 
 def clean_dashes(o, key=None):
+    """Same result as before, but a part with nothing to change is returned as is (no copy of the whole article tree on every render)."""
     if isinstance(o, str):
         return o if key in _KEEP else nodash(o)
     if isinstance(o, list):
-        return [clean_dashes(x, key) for x in o]
+        new = [clean_dashes(x, key) for x in o]
+        return o if all(n is x for n, x in zip(new, o)) else new
     if isinstance(o, dict):
-        return {k: clean_dashes(v, k) for k, v in o.items()}
+        new = {k: clean_dashes(v, k) for k, v in o.items()}
+        return o if all(new[k] is v for k, v in o.items()) else new
     return o
 
 

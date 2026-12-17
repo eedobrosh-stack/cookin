@@ -1877,8 +1877,8 @@ def _idx_build(user, ul, il):
     items = visible_news_items(None, {}, user, ul, il)
     by = {i["slug"]: i for i in items}
     ents = pawed_index.entries_for(set(by), ul)
-    if len(_IDX_C) > 60:
-        _IDX_C.clear()
+    while len(_IDX_C) >= 12:                                  # one entry per viewer class, each holds a list of every article: keep the 12 most recent, not 60 (a rebuild of each briefly doubled it)
+        _IDX_C.pop(min(_IDX_C, key=lambda k: _IDX_C[k][0]), None)
     _IDX_C[(ul, (user or {}).get("id"), il)] = (time.time(), ents, by, _idx_sig())
     return ents, by
 
@@ -3281,6 +3281,16 @@ def memory_report(trim=False):
             caches[modname + "." + attr] = (len(v), _deep_size(v) // 1048576)
         except Exception:
             pass
+    try:
+        caches["index_responses_IDX_C"] = (len(_IDX_C), _deep_size(_IDX_C) // 1048576)
+        caches["index_entries_IDX_E"] = (len(_IDX_E), _deep_size(_IDX_E) // 1048576)
+        kb = collections.Counter()
+        for a in list(_IDX["items"])[:400]:
+            for k, v in a.items():
+                kb[k] += _deep_size(v)
+        out["index_item_bytes_per_key_top"] = [(k, v * len(_IDX["items"]) // max(1, min(400, len(_IDX["items"]))) // 1048576) for k, v in kb.most_common(8)]
+    except Exception as e:
+        out["diag_error"] = str(e)[:80]
     out["caches_count_mb"] = caches
     try:
         c = collections.Counter(type(o).__name__ for o in gc.get_objects())
