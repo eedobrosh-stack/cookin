@@ -10,6 +10,9 @@ KNOWN = [
      "Upgrade or wait for the reset in the Supadata dashboard; nothing to change in code.", "Eedo"),
     (r"vidsum rss: .+ -> ", "rss-new-episode", "info", "Log line, not an error: a new podcast episode was found on its feed and queued.", "None.", "-"),
     (r" DONE slug=", "article-done", "info", "Log line, not an error: an article finished.", "None.", "-"),
+    (r"no active subscription|SUBSCRIPTION_REQUIRED|luna[^\n]{0,40}\b402\b|\b402\b[^\n]{0,40}luna", "luna-402", "crit",
+     "LunaRoute (the article writer and translator) answered 402: the organisation has no active subscription, so every write and translation call fails. One alert stands in for thousands of failed-call lines.",
+     "Restore the LunaRoute subscription or plan in its account (only the account owner can); the queue then drains by itself on the retry loops.", "Eedo"),
     (r"gemini 402|HTTP Error 402|Payment Required|\b402\b.{0,40}(?:billing|payment)", "provider-402", "crit",
      "A paid provider (Gemini, or LunaRoute) answered 402 Payment Required: the account has no credit or hit its spending cap, so every call to it fails.",
      "Top up or raise the cap on the provider's billing page; then retry the stuck jobs.", "Eedo"),
@@ -71,6 +74,8 @@ KNOWN = [
 # handled = Claude investigates and fixes, Eedo only gets a one-line note; auto = expected, self-heals, counted not listed.
 # Options are [what you would do, what it costs / what you give up].
 DECISIONS = {
+    "luna-402": [["Restore the LunaRoute subscription / plan", "Costs your LunaRoute plan price; new articles and translations resume as soon as it is active, and the waiting queue (hundreds of jobs) drains over a few hours, spending Luna calls."],
+                 ["Raise the Gemini daily cap so the fallback writes Hebrew articles meanwhile", "Gemini spend goes up (name a cap); slower, and translations still wait for LunaRoute."]],
     "provider-402": [["Top up / raise the spending cap on the Gemini (and LunaRoute) billing page", "Costs money (Gemini audio is roughly 740K input + 170K output tokens per 99-minute episode); transcription, scoring and fallbacks work again within minutes."],
                      ["Leave it unpaid", "Free; podcast transcription, candidate scoring and Gemini fallbacks stay down, and the Mac relay is the only transcript path (slow, only while the Mac is awake)."]],
     "no-sources": [["Restore the roster now (Claude runs the restore endpoint)", "Free; discovery resumes in minutes, per-source settings that were lost stay lost."],
@@ -104,6 +109,7 @@ DECISIONS = {
 IMPACT = {
     "headlines-failed": "Older articles keep English (or Hebrew) titles in the other six languages until a batch succeeds; the full text is still written when someone opens the article.",
     "index-extract-failed": "Those articles stay out of the Index's people and companies lists (their keywords, podcast and episode entries still work). A long streak means the Index stays thin and LunaRoute capacity is wasted on retries.",
+    "luna-402": "No new articles are written and no translations are made: every LunaRoute call fails. The homepage freezes, jobs pile up in 'needs transcript' and translations pending, and the capped Gemini fallback runs out within hours.",
     "provider-402": "Every Gemini call fails: podcast transcription (up to 600 audio minutes a day normally), YouTube video fallback (10/day), candidate scoring and the Gemini article fallback stop. Episodes pile up in 'needs transcript' and the gauge's actual needle falls toward 0; nothing is billed while it is down, but backlog and delay grow every hour.",
     "supadata-quota": "YouTube videos cannot get captions from the server, so they wait in 'needs transcript' (the Mac relay covers only while it is awake). Expect a growing YouTube backlog and fewer articles per day.",
     "oom": "The server was killed and restarted: every running job (article writing, translation, uploads) is lost and retried, and pawed.io, Cookin and Jarcud are down for a minute or more. Repeats mean a leak and a restart loop.",
@@ -138,6 +144,7 @@ IMPACT = {
     "unknown": "Unknown. This message is not in the catalog, so its effect on episodes, queue or cost is not known until someone reads it.",
 }
 PROMPT_HINT = {
+    "luna-402": "Confirm LunaRoute answers 402 SUBSCRIPTION_REQUIRED (health and /api/vidsum/logs), say when it started, how many jobs and translations are waiting, and what the Gemini fallback cap status is. I restore the subscription myself.",
     "provider-402": "Check which provider returns 402 (Gemini API key vs LunaRoute) from the log lines, how many jobs and how many Gemini minutes/tokens are stuck, and tell me exactly which billing page to open and what to top up.",
     "no-sources": "Check /api/vidsum/channels, restore the roster from the rebuild roster (POST /api/vidsum/channels/restore, scratchpad roster.json or rebuild it from articles), then explain what wiped it.",
     "sources-dropped": "Compare the current roster with the high-water mark and the articles' source_ids, find which sources vanished and why, and propose how to restore them.",

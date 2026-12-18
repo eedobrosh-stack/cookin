@@ -282,6 +282,12 @@ def _article_index():
         return items
 
 
+def _article_index_cached():
+    """The index as last built, without checking the directory or rebuilding. For the admin status pages: opening them must not start a rebuild
+    (the warm loop and the normal pages keep it fresh); falls back to a real build only when nothing is cached yet (right after a restart)."""
+    return _IDX["items"] or _article_index()
+
+
 def _find_by_vid(vid):
     for a in _article_index():
         if a.get("vid") == vid:
@@ -3106,7 +3112,7 @@ def _source_rates():
     chs = [c for c in _load_ch()["channels"] if not c["id"].startswith("pending-")]
     resolve = _source_resolver(chs)
     rel = {c["id"]: [] for c in chs}
-    for a in _article_index():
+    for a in _article_index_cached():
         sid = resolve(a)
         r = _rel(a)
         if sid in rel and r:
@@ -3142,7 +3148,7 @@ def extraction_rate():
     The 14-day median of past 24 h counts is kept as a second reference (history)."""
     now = time.time()
     ts = []
-    for a in _article_index():
+    for a in _article_index_cached():
         c = (a.get("created") or "")[:19]
         try:
             ts.append(calendar.timegm(time.strptime(c, "%Y-%m-%d %H:%M:%S")))
@@ -3372,7 +3378,7 @@ def health_report(qs=None):
             hwm = n_src
             with open(hp, "w") as f:
                 json.dump({"max": hwm, "t": time.strftime("%Y-%m-%d %H:%M:%S")}, f)
-        newest = max((a.get("created") or "" for a in _article_index()), default="")
+        newest = max((a.get("created") or "" for a in _article_index_cached()), default="")
         if newest:
             hrs = (time.time() - calendar.timegm(time.strptime(newest[:19], "%Y-%m-%d %H:%M:%S")) ) / 3600
     except Exception as e:
