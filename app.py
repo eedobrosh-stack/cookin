@@ -1580,6 +1580,18 @@ class Handler(SimpleHTTPRequestHandler):
 if __name__ == "__main__":
     os.makedirs(VIDEOS_DIR, exist_ok=True)
     multiuser.init()
+    # ONE-OFF 2026-12-26: delete rehosted videos of built-in dishes (member u*.mp4 are kept). Remove after it has run.
+    try:
+        with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "site", "dishlinks.js"), encoding="utf-8") as fh:
+            builtin = json.loads(fh.read().split("DISH_PAGE = ", 1)[1].strip().rstrip(";"))
+        gone = 0
+        for did in builtin:
+            path = os.path.join(VIDEOS_DIR, did + ".mp4")
+            if did.isdigit() and os.path.isfile(path):
+                os.remove(path); gone += 1
+        print(f"one-off video cleanup: removed {gone} files", flush=True)
+    except Exception as e:
+        print(f"one-off video cleanup failed: {e!r}", flush=True)
     cands.start_scheduler()
     vidsum_articles.start_background()
     if not os.path.exists(STATE_PATH):
