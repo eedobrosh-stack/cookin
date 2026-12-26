@@ -57,6 +57,7 @@ body{padding:14px 18px}
 .dish{flex:1;min-height:0;display:grid;grid-template-columns:auto minmax(0,1fr)}
 .dimg{width:clamp(280px,44vh,440px);height:100%;border-inline-end:1px solid var(--line)}
 .dimg video,.dimg img{height:100%;max-height:none;min-height:0}
+.dimg #hero-embed,.dimg .embedbox{height:100%;max-height:none;aspect-ratio:auto}
 .dmain{min-height:0}
 .dhead{flex:0 0 auto;padding:18px 26px 14px;gap:8px}
 h1{font-size:1.45rem}
@@ -69,7 +70,8 @@ h1{font-size:1.45rem}
 <div class="wrap">
   <a class="back" href="../chicken">→ חזרה לעוף 🍳</a>
   <div class="dish">
-    <div class="dimg"><video controls playsinline preload="metadata" poster="../images/8513.jpg" src="../videos/8513.mp4"></video></div>
+    <div class="dimg"><div id="hero-embed"><img src="../images/8513.jpg" alt=""></div>
+<script>document.getElementById("hero-embed").innerHTML = embedHero("https://www.facebook.com/reel/1694452798212334", "../images/8513.jpg") || document.getElementById("hero-embed").innerHTML;</script></div>
     <div class="dmain">
       <div class="dhead">
         <div class="dishtools" data-dish="8513"></div>
