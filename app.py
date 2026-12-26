@@ -1585,4 +1585,5 @@ if __name__ == "__main__":
     if not os.path.exists(STATE_PATH):
         save_state(json.loads(json.dumps(DEFAULT)))
     print(f"cookin serving on 0.0.0.0:{PORT}, data={DATA_DIR}", flush=True)
+    ThreadingHTTPServer.request_queue_size = 128   # default 5 dropped bursts of page assets (502s, empty gallery)
     ThreadingHTTPServer(("0.0.0.0", PORT), Handler).serve_forever()
