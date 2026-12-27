@@ -9,7 +9,8 @@ for (const f of files) vm.runInContext(fs.readFileSync("site/" + f, "utf8"), ctx
 const R = vm.runInContext("RECIPES", ctx);
 const page = vm.runInContext(fs.readFileSync("site/dishlinks.js", "utf8") + ";DISH_PAGE", ctx);
 const group = r => r.category === "בקר" ? "beef" : r.category === "עוף" ? "chicken" : (r.diet === "דגים" || r.category === "דגים") ? "fish" : r.diet === "צמחוני" ? "veg" : null;
-const out = R.filter(r => r.image && page[String(r.id)] && group(r)).map(r => ({
+const hidden = new Set(JSON.parse(fs.readFileSync("hidden_dishes.json", "utf8")));   // family-only
+const out = R.filter(r => !hidden.has(String(r.id)) && r.image && page[String(r.id)] && group(r)).map(r => ({
   id: String(r.id), name: r.name.replace(/\s*\p{Extended_Pictographic}️?/gu, "").trim(), group: group(r), category: r.category, diet: r.diet,
   image: r.image, time: r.time || "", serves: r.serves || "", creator: r.creator || "",
   intro: (r.intro || "").replace(/\s+/g, " ").slice(0, 150), url: "https://cookin.jarcud.com/" + page[String(r.id)] }));

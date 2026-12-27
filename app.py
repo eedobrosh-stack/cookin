@@ -16,6 +16,7 @@ import urllib.request, urllib.parse
 from collections import Counter
 from http.server import ThreadingHTTPServer, SimpleHTTPRequestHandler
 import multiuser
+import family
 import traffic
 import bandwidth
 import cands
@@ -1008,7 +1009,9 @@ class Handler(SimpleHTTPRequestHandler):
 
     def end_headers(self):
         p = self.path.split("?")[0].lower()
-        if p.endswith(self._CACHEABLE_EXT):
+        if getattr(self, "_family_only", False):
+            self.send_header("Cache-Control", "private, no-store")
+        elif p.endswith(self._CACHEABLE_EXT):
             self.send_header("Cache-Control", "public, max-age=86400")
         elif p.endswith((".html", ".js")):
             # The gallery order is generated during page/script evaluation;
@@ -1130,6 +1133,8 @@ class Handler(SimpleHTTPRequestHandler):
                 and (p in ("/vidsum", "/vidsum/") or p.startswith(("/vidsum/v1", "/vidsum/sources", "/vidsum/logs", "/vidsum/articles", "/vidsum/article/", "/vidsum/news"))):
             self.send_response(301); self.send_header("Location", "https://pawed.io" + self.path)   # pages moved to Pawed
             self.send_header("Content-Length", "0"); self.end_headers(); return
+        if family.gate(self, p, multiuser.current_user):   # family-only dishes
+            return
         if p in self._ICONS:
             name, ctype = self._ICONS[p]
             try:
