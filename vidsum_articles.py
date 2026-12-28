@@ -1914,19 +1914,14 @@ def _idx_build(user, ul, il):
     ents = pawed_index.entries_for(set(by), ul)
     while len(_IDX_C) >= 12:                                  # one entry per viewer class, each holds a list of every article: keep the 12 most recent, not 60 (a rebuild of each briefly doubled it)
         _IDX_C.pop(min(_IDX_C, key=lambda k: _IDX_C[k][0]), None)
-    _IDX_C[(ul, (user or {}).get("id"), il)] = (time.time(), ents, by, _idx_sig())
+    _IDX_C[(ul, (user or {}).get("id"), il)] = (time.time(), ents, by)
     return ents, by
-
-
-def _idx_sig():
-    """Changes when an article is added or edited (same idea as pawed_index.build's signature)."""
-    items = _article_index()
-    return (len(items), max((a.get("created") or "" for a in items), default=""), sum(1 for a in items if (a.get("ent") or {}).get("llm")))
 
 
 def _idx_warm_loop():
     """Pre-build the Index entry lists in the background so no visitor waits for the 5-10 s cold build: the main audiences at start, then every
-    viewer class used in the last 20 minutes. Checked every 2 min; rebuilt only when an article was added or edited, or the list is 8 min old."""
+    viewer class used in the last 20 minutes. Checked every 2 min; rebuilt about every 8 min, never just because an article was added or edited
+    (that happened constantly while a backlog drained and kept a core busy)."""
     seeds = [("he", True), ("en", True), ("en", False)]
     time.sleep(20)
     while True:
@@ -1938,10 +1933,9 @@ def _idx_warm_loop():
                     todo[k] = u
                 else:
                     _IDX_USED.pop(k, None)
-            sig = _idx_sig()
             for (ul, uid, il), u in todo.items():
                 h = _IDX_C.get((ul, uid, il))
-                if h and h[3] == sig and now - h[0] < 480:   # nothing new and still well inside the 10 min life: skip the rebuild
+                if h and now - h[0] < 420:                   # checked every 2 min, so rebuilt at about 8 min, inside the 10 min life
                     continue
                 _idx_build(u, ul, il)
                 time.sleep(1)                               # one class at a time, leave the CPU to the requests
