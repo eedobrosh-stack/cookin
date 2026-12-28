@@ -2923,7 +2923,8 @@ def _migrate_lifestyle():
     log(f"vidsum lifestyle -> health: {n} articles migrated")
 
 
-_CPU = {"prev": {}, "hist": [], "t": 0.0, "peak": {}}
+_CPU = {"prev": {}, "hist": [], "t": 0.0, "peak": {}, "exited": {}, "routes": {}, "proc": 0.0, "since": time.time()}
+_CPU_LOCK = threading.Lock()
 _CPU_TICK = os.sysconf("SC_CLK_TCK") if hasattr(os, "sysconf") else 100
 
 
@@ -2941,6 +2942,37 @@ def _thread_label(t, frames):
         if mod != "threading.py":
             return "%s:%s" % (mod.replace(".py", ""), fr.f_code.co_name)
     return t.name
+
+
+def _count_exited_threads():
+    """A thread that starts and ends between two samples (a web request, one article) is invisible to /proc sampling: add its CPU when it ends."""
+    run = threading.Thread.run
+
+    def counted(self):
+        target = getattr(self, "_target", None)
+        name = getattr(target, "__name__", "") or type(self).__name__
+        try:
+            run(self)
+        finally:
+            used = time.thread_time() - _CPU["prev"].pop(self.native_id, 0.0)
+            label = "web requests" if name == "process_request_thread" else "%s:%s" % (getattr(target, "__module__", "?"), name)
+            if used > 0:
+                with _CPU_LOCK:
+                    _CPU["exited"][label] = _CPU["exited"].get(label, 0.0) + used
+    threading.Thread.run = counted
+
+
+def cpu_route(path, secs, bot):
+    """CPU one web request took, grouped by route and by bot or person (app.py calls it after every request)."""
+    parts = path.split("?")[0].split("/")
+    n = 4 if parts[1:2] == ["api"] else 2
+    key = ("bot " if bot else "") + "/".join(parts[:n]) + ("/*" if len(parts) > n else "")
+    with _CPU_LOCK:
+        if key not in _CPU["routes"] and len(_CPU["routes"]) >= 300:
+            key = "other"
+        row = _CPU["routes"].setdefault(key, [0.0, 0])
+        row[0] += secs
+        row[1] += 1
 
 
 def _cpu_sample():
@@ -2962,9 +2994,15 @@ def _cpu_sample():
             lab = _thread_label(by_id[tid], frames)
             delta[lab] = delta.get(lab, 0.0) + d
     wall = now - _CPU["t"] if _CPU["t"] else 0.0
+    proc = time.process_time()                             # the whole process: every thread, live, ended or started by a C library
+    used, _CPU["proc"] = proc - _CPU["proc"], proc
+    with _CPU_LOCK:
+        ended, _CPU["exited"] = _CPU["exited"], {}
+    for k, v in ended.items():
+        delta[k] = delta.get(k, 0.0) + v
     _CPU["prev"], _CPU["t"] = cur, now
     if wall > 0:
-        _CPU["hist"].append((now, wall, delta))
+        _CPU["hist"].append((now, wall, delta, used))
         stamp = time.strftime("%H:%M", time.localtime(now))
         for k, v in delta.items():                         # busiest single sample per job since boot (a short spike hides in the average)
             if v / wall > _CPU["peak"].get(k, (0, ""))[0]:
@@ -3039,12 +3077,16 @@ def cpu_report():
     h = _CPU["hist"]
     if not h:
         return {"note": "sampling, check again in a minute or two"}
-    wall = sum(w for _, w, _ in h)
+    wall = sum(row[1] for row in h)
     tot = {}
-    for _, _, d in h:
+    for _, _, d, _ in h:
         for k, v in d.items():
             tot[k] = tot.get(k, 0.0) + v
-    return {"window_min": round(wall / 60, 1), "total_cpu": round(sum(tot.values()) / wall, 2),
+    with _CPU_LOCK:
+        routes = sorted(_CPU["routes"].items(), key=lambda kv: -kv[1][0])[:15]
+    up = time.time() - _CPU["since"]
+    return {"window_min": round(wall / 60, 1), "total_cpu": round(sum(tot.values()) / wall, 2), "process_cpu": round(sum(row[3] for row in h) / wall, 2),
+            "routes": [{"route": k, "cpu": round(v[0] / up, 3), "requests": v[1], "ms_each": round(v[0] * 1000 / v[1], 1)} for k, v in routes],
             "top": [{"thread": k, "cpu": round(v / wall, 3), "peak_min": round(_CPU["peak"].get(k, (0, ""))[0], 2), "peak_at": _CPU["peak"].get(k, (0, ""))[1]}
                     for k, v in sorted(tot.items(), key=lambda x: -x[1])[:12]],
             "peak_total": {"cpu": round(_CPU["peak"].get("_all", (0, ""))[0], 2), "at": _CPU["peak"].get("_all", (0, ""))[1]},
@@ -3052,6 +3094,7 @@ def cpu_report():
 
 
 def start_background():
+    _count_exited_threads()
     threading.Thread(target=_cpu_loop, daemon=True, name="cpu-sampler").start()
     threading.Thread(target=_trim_loop, daemon=True, name="malloc-trim").start()
     threading.Thread(target=_mem_watch, daemon=True, name="mem-watch").start()

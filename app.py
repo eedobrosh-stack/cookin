@@ -926,10 +926,15 @@ class Handler(SimpleHTTPRequestHandler):
                 return getattr(s._w, k)
         real = self.wfile
         cw = self.wfile = _Count(real)
+        self.path = ""                                     # stays empty if the connection closes without a request
+        t0 = time.thread_time()
         try:
             super().handle_one_request()
         finally:
             self.wfile = real
+            if self.path:
+                ua = (self.headers.get("User-Agent") or "") if getattr(self, "headers", None) else ""
+                vidsum_articles.cpu_route(self.path, time.thread_time() - t0, traffic.is_bot_ua(ua))
             try:
                 bandwidth.add((self.headers.get("Host") or "").split(":")[0].lower() if getattr(self, "headers", None) else "",
                               getattr(self, "path", "") or "", cw.n, traffic.is_bot_ua((self.headers.get("User-Agent") or "") if getattr(self, "headers", None) else ""))
