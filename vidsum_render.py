@@ -459,12 +459,15 @@ def render(a, latest=(), base="", disclaimer="", lang="he", platform="", audio="
             a, translated = _overlay_en(a)
             if lang in pawed_i18n.ALL:
                 translated = False                          # English (or Hebrew) shown with a "translation is being prepared" note
-        latest = [dict(x, title=(x.get("tr") or {}).get(lang, [None])[0] or x.get("title_en") or x["title"]) for x in latest]
         disclaimer = EN_DISCLAIMER if disclaimer else ""
     tname = (lambda t: (pawed_i18n.lookup(EN_TOPICS.get(t, t), lang) or EN_TOPICS.get(t, t))) if en else (lambda t: t)
     fdate = (lambda iso: _loc_date(iso, lang)) if lang in pawed_i18n.ALL else (_en_date if en else _he_date)
     a = clean_dashes(a)
-    latest = clean_dashes(list(latest))
+    latest = list(latest)                   # every article (~8,000): localize and clean only the few rows the page shows (bot crawls kept a core busy)
+    def shown(x):
+        if en:
+            x = dict(x, title=(x.get("tr") or {}).get(lang, [None])[0] or x.get("title_en") or x["title"])
+        return clean_dashes(x)
     e = _html.escape
     rss = a.get("kind") == "rss"            # a podcast episode: no YouTube deep links, the time is shown as plain text
     def ts_link(ts):
@@ -557,7 +560,7 @@ def render(a, latest=(), base="", disclaimer="", lang="he", platform="", audio="
     out.append(f'<a class="watch" href="{e(a["url"])}" target="_blank" rel="noopener">{S["full_pod"] if rss else S["full_yt"]}</a>')
     if disclaimer:
         out.append(f'<p class="disclaimer">{e(disclaimer)}</p>')
-    rel = [x for x in others if set(x.get("topics") or [x["topic"]]) & set(tps)][:3] or others[:3]
+    rel = [shown(x) for x in ([x for x in others if set(x.get("topics") or [x["topic"]]) & set(tps)][:3] or others[:3])]
     if rel:
         out.append(f'<section class="related"><h3>{S["more"]}</h3><div class="rel-grid">' + "".join(
             f'<a class="rel-card" href="{art_url(x)}"><img data-vid="{e(x["vid"])}" data-img="{e(x.get("image") or "")}" alt=""><div class="t">{e(tname(x["topic"]))}</div>'
@@ -565,7 +568,7 @@ def render(a, latest=(), base="", disclaimer="", lang="he", platform="", audio="
     out.append("</article><aside>")
     if others:
         out.append(f'<div class="box"><h3>{S["new"]}</h3><ol>' + "".join(
-            f'<li><a href="{art_url(x)}"><span>{e(x["title"])}</span><small>{e(tname(x["topic"]))}</small></a></li>' for x in others[:5]) + "</ol></div>")
+            f'<li><a href="{art_url(x)}"><span>{e(x["title"])}</span><small>{e(tname(x["topic"]))}</small></a></li>' for x in map(shown, others[:5])) + "</ol></div>")
     cnt = {}
     for x in latest:
         cnt[x["topic"]] = cnt.get(x["topic"], 0) + 1
