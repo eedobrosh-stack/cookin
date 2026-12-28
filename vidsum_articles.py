@@ -1319,15 +1319,19 @@ def set_stt_mode(m):
     os.replace(tmp, STT_MODE_PATH)
 
 
-def _is_hebrew_job(j):
-    return _hebrew_share(" ".join([j.get("title") or "", j.get("channel") or "", (j.get("description") or "")[:400]])) >= 0.3
+PRIORITY_VERTICALS = {"פוליטיקה", "טכנולוגיה"}
 
 
-def _hebrew_first(items):
-    """Transcription order: hand-prioritized jobs, then Hebrew episodes (newest first), then the rest in the order given."""
+def _is_priority_job(j, verticals):
+    """Rule: only Hebrew (Israeli) politics and tech sources jump the transcription queue."""
+    return verticals.get(j.get("source")) in PRIORITY_VERTICALS and _hebrew_share(" ".join([j.get("title") or "", j.get("channel") or "", (j.get("description") or "")[:400]])) >= 0.3
+
+
+def _israel_first(items, verticals):
+    """Transcription order: hand-prioritized jobs, then Israeli politics and tech episodes (newest first), then the rest in the order given."""
     urgent = sorted((kv for kv in items if kv[1].get("priority")), key=lambda kv: str(kv[1]["priority"]))
     rest = [kv for kv in items if not kv[1].get("priority")]
-    he = [kv for kv in rest if kv[1].get("status") == "needs_transcript" and _is_hebrew_job(kv[1])]
+    he = [kv for kv in rest if kv[1].get("status") == "needs_transcript" and _is_priority_job(kv[1], verticals)]
     he.sort(key=lambda kv: (kv[1].get("published_at") or kv[1].get("submitted") or "").replace("T", " ")[:19], reverse=True)
     taken = {v for v, _ in he}
     return urgent + he + [kv for kv in rest if kv[0] not in taken]
@@ -1338,9 +1342,11 @@ def relay_queue(limit=15, for_mac=True):
     mode = stt_mode()
     groq_on = bool((secret("GROQ_API_KEY") or "").strip())
     fresh = time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(time.time() - 24 * 3600))
-    new_src = {c["id"] for c in _load_ch()["channels"] if (c.get("added") or "") >= fresh}      # sources added in the last 24 h go first
+    chans = _load_ch()["channels"]
+    verticals = {c["id"]: c.get("vertical") for c in chans}
+    new_src = {c["id"] for c in chans if (c.get("added") or "") >= fresh}      # sources added in the last 24 h go first
     ordered = sorted(_load_jobs().items(), key=lambda kv: (0 if kv[1].get("source") in new_src else 1, kv[1].get("submitted", "")))
-    for v, j in _hebrew_first(ordered):
+    for v, j in _israel_first(ordered, verticals):
         if j.get("status") != "needs_transcript":
             continue
         if j.get("srv_claim") and time.time() - j["srv_claim"] < 240:              # the server is fetching this one itself
@@ -1373,7 +1379,8 @@ def queue_view(limit=80):
     rank = {"running": 0, "queued": 1, "needs_transcript": 2, "no_captions": 3, "failed": 3}
     rows = []
     jobs = _load_jobs()
-    he_pos = {v: i for i, (v, j) in enumerate(_hebrew_first(list(jobs.items()))) if j.get("status") == "needs_transcript" and _is_hebrew_job(j)}
+    verticals = {c: ch.get("vertical") for c, ch in chs.items()}
+    he_pos = {v: i for i, (v, j) in enumerate(_israel_first(list(jobs.items()), verticals)) if j.get("status") == "needs_transcript" and _is_priority_job(j, verticals)}
     for vid, j in jobs.items():
         st = j.get("status")
         if st not in rank:
