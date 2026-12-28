@@ -2939,7 +2939,7 @@ def _thread_label(t, frames):
         f = f.f_back
     for fr in reversed(bottom):                           # the first frame past threading's own bootstrap
         mod = os.path.basename(fr.f_code.co_filename)
-        if mod != "threading.py":
+        if mod != "threading.py" and fr.f_code.co_name != "counted":      # counted = the CPU wrapper round every thread
             return "%s:%s" % (mod.replace(".py", ""), fr.f_code.co_name)
     return t.name
 
@@ -2965,7 +2965,7 @@ def _count_exited_threads():
 def cpu_route(path, secs, bot):
     """CPU one web request took, grouped by route and by bot or person (app.py calls it after every request)."""
     parts = path.split("?")[0].split("/")
-    n = 4 if parts[1:2] == ["api"] else 2
+    n = 4 if parts[1:2] == ["api"] else 3 if parts[1:2] == ["vidsum"] else 2
     key = ("bot " if bot else "") + "/".join(parts[:n]) + ("/*" if len(parts) > n else "")
     with _CPU_LOCK:
         if key not in _CPU["routes"] and len(_CPU["routes"]) >= 300:
