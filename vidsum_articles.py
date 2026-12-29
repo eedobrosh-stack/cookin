@@ -1,7 +1,7 @@
 """Vidsum server-side: YouTube link -> Gemini (reads the URL itself, so Render's
 blocked IP never touches YouTube) -> detailed RTL summary stored as an article
 served at /vidsum/article/<slug>."""
-import calendar, random, datetime, json, math, os, re, sys, threading, uuid, time, html as _html, unicodedata
+import calendar, contextlib, heapq, random, datetime, json, math, os, re, sys, threading, uuid, time, html as _html, unicodedata
 import urllib.request, urllib.parse, urllib.error
 
 import multiuser
@@ -26,7 +26,35 @@ ART_DIR = os.path.join(multiuser.DATA_DIR, "vidsum_articles")
 JOBS_PATH = os.path.join(multiuser.DATA_DIR, "vidsum_jobs.json")
 LOCK = threading.Lock()
 WORKER = threading.Semaphore(1)          # one Gemini video job at a time
-LUNA_WORKER = threading.Semaphore(int(os.environ.get("LUNA_WORKERS", "2")))     # LunaRoute (DeepSeek) writes up to 2 articles at once (was 3: a post-outage backlog drain OOM-killed the 2 GB box 2026-12-18); Gemini stays one at a time
+class _WriteGate:
+    """A semaphore whose free slot goes to the waiter with the smallest rank, not to whoever started waiting first."""
+
+    def __init__(self, slots):
+        self.free, self.wait, self.n, self.cv = slots, [], 0, threading.Condition()
+
+    def acquire(self, rank):
+        with self.cv:
+            self.n += 1
+            me = (rank, self.n)
+            heapq.heappush(self.wait, me)
+            while not (self.free > 0 and self.wait[0] == me):
+                self.cv.wait()
+            heapq.heappop(self.wait)
+            self.free -= 1
+            self.cv.notify_all()
+
+    @contextlib.contextmanager
+    def slot(self, rank):
+        self.acquire(rank)
+        try:
+            yield
+        finally:
+            with self.cv:
+                self.free += 1
+                self.cv.notify_all()
+
+
+LUNA_WORKER = _WriteGate(int(os.environ.get("LUNA_WORKERS", "2")))     # LunaRoute (DeepSeek) writes up to 2 articles at once (was 3: a post-outage backlog drain OOM-killed the 2 GB box 2026-12-18); Gemini stays one at a time
 TOK_PATH = os.path.join(multiuser.DATA_DIR, "vidsum_tokens.jsonl")
 _TOK = threading.local()
 _TOK_LOCK = threading.Lock()
@@ -1125,7 +1153,7 @@ def _write_text(vid, prompt):
 
 def _run_luna_inner(vid):
     """LunaRoute path: the Mac relay supplied captions; DeepSeek writes the article."""
-    with LUNA_WORKER:
+    with LUNA_WORKER.slot(_write_rank(vid)):
         _set_job(vid, status="running", started=time.strftime("%Y-%m-%d %H:%M:%S"))
         try:
             with open(os.path.join(TR_DIR, vid + ".json"), encoding="utf-8") as f:
@@ -1327,11 +1355,23 @@ def _is_priority_job(j, verticals):
     return verticals.get(j.get("source")) in PRIORITY_VERTICALS and _hebrew_share(" ".join([j.get("title") or "", j.get("channel") or "", (j.get("description") or "")[:400]])) >= 0.3
 
 
+def _write_rank(vid):
+    """Place in the article-writing line, same rule as transcription: hand-prioritized, then Israeli politics and tech (newest first), then oldest first."""
+    j = _load_jobs().get(vid) or {}
+    if j.get("priority"):
+        return (0, str(j["priority"]))
+    verticals = {c["id"]: c.get("vertical") for c in _load_ch()["channels"]}
+    if _is_priority_job(j, verticals):
+        when = (j.get("published_at") or j.get("submitted") or "").replace("T", " ")[:19]
+        return (1, -int(re.sub(r"\D", "", when) or 0))
+    return (2, j.get("submitted") or "")
+
+
 def _israel_first(items, verticals):
     """Transcription order: hand-prioritized jobs, then Israeli politics and tech episodes (newest first), then the rest in the order given."""
     urgent = sorted((kv for kv in items if kv[1].get("priority")), key=lambda kv: str(kv[1]["priority"]))
     rest = [kv for kv in items if not kv[1].get("priority")]
-    he = [kv for kv in rest if kv[1].get("status") == "needs_transcript" and _is_priority_job(kv[1], verticals)]
+    he = [kv for kv in rest if kv[1].get("status") in ("needs_transcript", "queued") and _is_priority_job(kv[1], verticals)]
     he.sort(key=lambda kv: (kv[1].get("published_at") or kv[1].get("submitted") or "").replace("T", " ")[:19], reverse=True)
     taken = {v for v, _ in he}
     return urgent + he + [kv for kv in rest if kv[0] not in taken]
@@ -1380,7 +1420,7 @@ def queue_view(limit=80):
     rows = []
     jobs = _load_jobs()
     verticals = {c: ch.get("vertical") for c, ch in chs.items()}
-    he_pos = {v: i for i, (v, j) in enumerate(_israel_first(list(jobs.items()), verticals)) if j.get("status") == "needs_transcript" and _is_priority_job(j, verticals)}
+    he_pos = {v: i for i, (v, j) in enumerate(_israel_first(list(jobs.items()), verticals)) if j.get("status") in ("needs_transcript", "queued") and _is_priority_job(j, verticals)}
     for vid, j in jobs.items():
         st = j.get("status")
         if st not in rank:
@@ -1435,10 +1475,11 @@ def relay_transcript(req):
 
 
 def resume_stuck():
-    """Server restart mid-job: re-run anything left queued/running."""
+    """Server restart mid-job: re-run anything left queued/running, each on the path it was on (a job with a transcript is LunaRoute's)."""
     for vid, j in _load_jobs().items():
         if j.get("status") in ("queued", "running"):
-            threading.Thread(target=_run, args=(vid,), daemon=True).start()
+            luna = j.get("engine", "luna") == "luna" and os.path.exists(os.path.join(TR_DIR, vid + ".json"))
+            threading.Thread(target=_run_luna if luna else _run, args=(vid,), daemon=True).start()
 
 
 # ------------------------------------------------------------------ pages ---
