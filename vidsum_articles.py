@@ -54,7 +54,7 @@ class _WriteGate:
                 self.cv.notify_all()
 
 
-LUNA_WORKER = _WriteGate(int(os.environ.get("LUNA_WORKERS", "2")))     # LunaRoute (DeepSeek) writes up to 2 articles at once (was 3: a post-outage backlog drain OOM-killed the 2 GB box 2026-12-18); Gemini stays one at a time
+LUNA_WORKER = _WriteGate(int(os.environ.get("LUNA_WORKERS", "3")))     # LunaRoute (DeepSeek) writes up to 3 articles at once (2 while the box had 2 GB: a backlog drain OOM-killed it 2026-12-18); Gemini stays one at a time
 TOK_PATH = os.path.join(multiuser.DATA_DIR, "vidsum_tokens.jsonl")
 _TOK = threading.local()
 _TOK_LOCK = threading.Lock()
@@ -602,7 +602,7 @@ def backfill_topics(limit=12, redo=False, only=None):
     return done
 
 
-LUNA_HTTP = threading.BoundedSemaphore(int(os.environ.get("LUNA_HTTP", "2")))      # (was 3; org limit: 4 active + 8 background; 3 leaves one slot free) every LunaRoute call in the process, whoever makes it: the org limit on concurrent requests is hit when headlines, reels, translation and entities run at once
+LUNA_HTTP = _WriteGate(int(os.environ.get("LUNA_HTTP", "4")))      # every LunaRoute call in the process (org limit: 4 active + 8 background). Article writing is served first; with 3 writers one slot stays for translation, reels and headlines
 
 
 def _luna(prompt, max_tokens=24000):
@@ -616,7 +616,7 @@ def _luna(prompt, max_tokens=24000):
                                      headers={"Authorization": "Bearer " + key, "anthropic-version": "2023-06-01",
                                               "content-type": "application/json"})
         try:
-            with LUNA_HTTP:
+            with LUNA_HTTP.slot(0 if (getattr(_TOK, "c", None) or {}).get("task") == "article" else 1):
                 with urllib.request.urlopen(req, timeout=1800) as r:
                     res = json.loads(r.read().decode())
         except urllib.error.HTTPError as e:
