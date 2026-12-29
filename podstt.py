@@ -20,6 +20,8 @@ _ONE = threading.Semaphore(1)
 GROQ_DAILY_MIN = int(os.environ.get("GROQ_MAX_MIN_PER_DAY", "24000"))      # spend guard for server mode: audio minutes per day (400 h, about $16 at Groq's price)
 GROQ_URL = "https://api.groq.com/openai/v1/audio/transcriptions"
 GROQ_MODEL = "whisper-large-v3-turbo"
+DEEPINFRA_URL = "https://api.deepinfra.com/v1/openai/audio/transcriptions"
+DEEPINFRA_MODEL = "openai/whisper-large-v3-turbo"
 GROQ_CHUNK_S = 1200                                                        # ffmpeg cuts the audio into 20-minute 16 kHz mono mp3 pieces (~5 MB, far under Groq's 25 MB file limit)
 GROQ_MAX_MB = 400
 
@@ -171,11 +173,19 @@ def transcribe(vid, job):
             pass
 
 
+def whisper_provider():
+    """Server-mode Whisper host, as picked on the log page -> (name, url, model, key); key is "" when that host's key is missing."""
+    if va.stt_host() == "deepinfra":
+        return "DeepInfra", DEEPINFRA_URL, DEEPINFRA_MODEL, (multiuser.secret("DEEPINFRA_API_KEY") or "").strip()
+    return "Groq", GROQ_URL, GROQ_MODEL, (multiuser.secret("GROQ_API_KEY") or "").strip()
+
+
 def _groq_post(path, iso, key):
     """One audio piece -> Groq verbose_json (segments with start/end seconds). Waits out rate limits."""
     import json, urllib.error, urllib.request, uuid
+    name, url, model, _ = whisper_provider()
     bd = "----pawed" + uuid.uuid4().hex
-    fields = [("model", GROQ_MODEL), ("response_format", "verbose_json"), ("temperature", "0")] + ([("language", iso)] if iso else [])
+    fields = [("model", model), ("response_format", "verbose_json"), ("temperature", "0")] + ([("language", iso)] if iso else [])
     body = b""
     for k, v in fields:
         body += f'--{bd}\r\nContent-Disposition: form-data; name="{k}"\r\n\r\n{v}\r\n'.encode()
@@ -183,7 +193,7 @@ def _groq_post(path, iso, key):
         body += f'--{bd}\r\nContent-Disposition: form-data; name="file"; filename="a.mp3"\r\nContent-Type: audio/mpeg\r\n\r\n'.encode() + f.read() + f"\r\n--{bd}--\r\n".encode()
     last = ""
     for attempt in range(6):
-        req = urllib.request.Request(GROQ_URL, data=body, headers={"Authorization": "Bearer " + key, "Content-Type": "multipart/form-data; boundary=" + bd,
+        req = urllib.request.Request(url, data=body, headers={"Authorization": "Bearer " + key, "Content-Type": "multipart/form-data; boundary=" + bd,
                                                                    "User-Agent": "pawed-stt/1.0"})
         try:
             with urllib.request.urlopen(req, timeout=300) as r:
@@ -197,19 +207,19 @@ def _groq_post(path, iso, key):
                     wait = 0
                 time.sleep(min(120, max(wait, 10 * (attempt + 1))))
                 continue
-            raise RuntimeError("groq " + last)
+            raise RuntimeError(name.lower() + " " + last)
         except (TimeoutError, urllib.error.URLError, ConnectionError, OSError) as e:
             last = str(e)[:160]
             time.sleep(10 * (attempt + 1))
-    raise RuntimeError("groq unreachable: " + last)
+    raise RuntimeError(name.lower() + " unreachable: " + last)
 
 
 def groq_transcribe(vid, job):
-    """Whisper large-v3-turbo on Groq (the model the Mac runs) for an episode of any length -> dict for relay_transcript. Raises on any failure."""
+    """Whisper large-v3-turbo on the server's Whisper host (the model the Mac runs) for an episode of any length -> dict for relay_transcript. Raises on any failure."""
     import glob, subprocess
-    key = (multiuser.secret("GROQ_API_KEY") or "").strip()
+    name, _, _, key = whisper_provider()
     if not key:
-        raise RuntimeError("GROQ_API_KEY missing")
+        raise RuntimeError("DEEPINFRA_API_KEY / GROQ_API_KEY missing")
     lang = episode_language(job)
     iso = "he" if lang == "Hebrew" else (job.get("language") if job.get("language") in ("en", "he") else None)       # other languages: Whisper detects it
     if re.fullmatch(r"[a-z]{2,3}", job.get("force_lang") or ""):
@@ -263,9 +273,9 @@ def groq_transcribe(vid, job):
             lines.append(f"[{_fmt(t0)}] " + " ".join(cur))
         transcript = "\n".join(l for l in lines if len(l) >= 20)
         if len(transcript) < 200:
-            raise RuntimeError("Groq returned too little speech")
+            raise RuntimeError(name + " returned too little speech")
         if lang == "Hebrew" and hebrew_share(transcript) < 0.5:
-            raise RuntimeError("Groq transcript is not Hebrew")
+            raise RuntimeError(name + " transcript is not Hebrew")
         return {"transcript": transcript, "duration": job.get("duration") or int(audio_s), "published_at": job.get("published_at"),
                 "published": (job.get("published_at") or "")[:10] or None, "title": job.get("title") or "", "channel": job.get("channel") or "",
                 "description": (job.get("description") or "")[:3000], "source": "groq-whisper"}
@@ -296,11 +306,11 @@ def _pick(stamp, max_min=None):
 
 def once():
     """Take at most one waiting podcast episode, newest-added sources first. Returns True if one was attempted.
-    Mode (admin log page): mac = the server stays out; auto = Gemini audio for episodes up to MAX_MIN within the daily budget; server = Groq Whisper for every episode."""
+    Mode (admin log page): mac = the server stays out; auto = Gemini audio for episodes up to MAX_MIN within the daily budget; server = hosted Whisper (Groq or DeepInfra) for every episode."""
     mode = va.stt_mode()
     if mode == "mac":
         return False
-    if mode == "server" and (multiuser.secret("GROQ_API_KEY") or "").strip():
+    if mode == "server" and whisper_provider()[3]:
         if _today_minutes("groq_stt") >= GROQ_DAILY_MIN:
             return False
         pick = _pick("groq_stt")
@@ -309,7 +319,7 @@ def once():
         vid, job = pick
         with _ONE:
             try:
-                va._event(vid, "fetching", "Groq Whisper transcription (server)", job)
+                va._event(vid, "fetching", whisper_provider()[0] + " Whisper transcription (server)", job)
                 with va.tok_ctx("podcast-stt-groq", vid, va._job_owner(vid)):
                     req = groq_transcribe(vid, job)
                 va.relay_transcript({"vid": vid, **req})

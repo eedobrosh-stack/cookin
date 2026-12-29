@@ -1329,15 +1329,25 @@ def relay_discovered(req):
 STT_MODE_PATH = os.path.join(multiuser.DATA_DIR, "vidsum_stt_mode.json")
 
 
-def stt_mode():
-    """Who transcribes podcast episodes: 'auto' (server Gemini for short ones, Mac Whisper for the rest), 'server' (Groq Whisper for every episode, Mac only as the
-    fallback after a server failure) or 'mac' (the server never transcribes). Set from the admin log page."""
+def _stt_choice():
     try:
         with open(STT_MODE_PATH, encoding="utf-8") as f:
             m = json.load(f).get("mode")
     except Exception:
         m = "auto"
-    return m if m in ("auto", "server", "mac") else "auto"
+    return m if m in ("auto", "server", "deepinfra", "mac") else "auto"
+
+
+def stt_mode():
+    """Who transcribes podcast episodes: 'auto' (server Gemini for short ones, Mac Whisper for the rest), 'server' (hosted Whisper for every episode, Mac only as the
+    fallback after a server failure) or 'mac' (the server never transcribes). Set from the admin log page."""
+    m = _stt_choice()
+    return "server" if m == "deepinfra" else m
+
+
+def stt_host():
+    """Which Whisper host server mode uses: the log page's choice (stored as "server" = Groq, "deepinfra" = DeepInfra)."""
+    return "deepinfra" if _stt_choice() == "deepinfra" else "groq"
 
 
 def set_stt_mode(m):
@@ -1380,7 +1390,8 @@ def _israel_first(items, verticals):
 def relay_queue(limit=15, for_mac=True):
     out = []
     mode = stt_mode()
-    groq_on = bool((secret("GROQ_API_KEY") or "").strip())
+    import podstt
+    groq_on = bool(podstt.whisper_provider()[3])              # "groq" = the server Whisper host, DeepInfra or Groq
     fresh = time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(time.time() - 24 * 3600))
     chans = _load_ch()["channels"]
     verticals = {c["id"]: c.get("vertical") for c in chans}
@@ -1391,7 +1402,7 @@ def relay_queue(limit=15, for_mac=True):
             continue
         if j.get("srv_claim") and time.time() - j["srv_claim"] < 240:              # the server is fetching this one itself
             continue
-        if for_mac and j.get("kind") == "rss" and not j.get("gstt_next") and mode == "server" and groq_on:       # server mode: Groq takes every podcast episode; the Mac only gets what the server failed on
+        if for_mac and j.get("kind") == "rss" and not j.get("gstt_next") and mode == "server" and groq_on:       # server mode: the hosted Whisper takes every podcast episode; the Mac only gets what the server failed on
             continue
         if for_mac and j.get("kind") == "rss" and not j.get("gstt_next") and mode != "mac" and (secret("GEMINI_API_KEY") or "").strip() \
                 and (j.get("duration") or 0) <= SERVER_PODCAST_MAX_MIN * 60:             # a long episode is the Mac's from the start (Whisper), no head start
@@ -4403,7 +4414,7 @@ def handle_get(handler, path, qs):
             handler._json({"error": "forbidden"}, 403)
             return True
         import podstt
-        handler._json({"ok": True, "mode": stt_mode(), "groq_key": bool((secret("GROQ_API_KEY") or "").strip()), "gemini_key": bool((secret("GEMINI_API_KEY") or "").strip()),
+        handler._json({"ok": True, "mode": stt_mode(), "choice": _stt_choice(), "groq_key": bool((secret("GROQ_API_KEY") or "").strip()), "deepinfra_key": bool((secret("DEEPINFRA_API_KEY") or "").strip()), "provider": podstt.whisper_provider()[0], "gemini_key": bool((secret("GEMINI_API_KEY") or "").strip()),
                        "groq_min_today": int(podstt._today_minutes("groq_stt")), "groq_cap_min": podstt.GROQ_DAILY_MIN,
                        "gemini_min_today": int(podstt._today_minutes()), "gemini_cap_min": podstt.DAILY_MINUTES,
                        "waiting": sum(1 for j in _load_jobs().values() if j.get("status") == "needs_transcript")})
@@ -5407,12 +5418,13 @@ def handle_post(handler, path, req):
                 multiuser._SECRETS = None
         m = str(req.get("mode") or "")
         if m:
-            if m not in ("auto", "server", "mac") or (m == "server" and not (multiuser.secret("GROQ_API_KEY") or "").strip()):
-                handler._json({"error": "unknown mode, or server mode without a Groq key"}, 400)
+            need = {"server": "GROQ_API_KEY", "deepinfra": "DEEPINFRA_API_KEY"}.get(m)
+            if m not in ("auto", "server", "deepinfra", "mac") or (need and not (multiuser.secret(need) or "").strip()):
+                handler._json({"error": "unknown mode, or server mode without a Whisper key"}, 400)
                 return True
             set_stt_mode(m)
             log(f"vidsum stt mode -> {m}")
-        handler._json({"ok": True, "mode": stt_mode(), "groq_key": bool((multiuser.secret("GROQ_API_KEY") or "").strip())})
+        handler._json({"ok": True, "mode": stt_mode(), "choice": _stt_choice()})
         return True
     if path == "/api/vidsum/admin/tweet-match":              # admin: start a tweet -> reel matching job (suggest only, nothing is posted)
         user = current_user(handler)
