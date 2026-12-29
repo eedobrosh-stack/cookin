@@ -190,6 +190,14 @@
     .brand-wordmark { height:70px; width:auto; display:block; }
     @media (max-width:640px) { .masthead { display:grid !important; grid-template-columns:1fr; min-height:0; padding-block:8px; } .masthead .brand { grid-row:1; justify-self:start; } .masthead .masthead-actions { grid-row:2; justify-self:center; margin-top:4px; } .brand-wordmark { height:45px; } }
 
+    .chart { border:1px solid var(--line); background:#fff; padding:10px 12px; margin:0 0 12px; position:relative; }
+    .chart h2 { margin:0 0 4px; font-size:15px; direction:rtl; text-align:right; }
+    .chart .lg { font-size:12px; color:#555; direction:rtl; text-align:right; }
+    .chart .lg i { display:inline-block; width:14px; height:3px; border-radius:2px; vertical-align:middle; margin-inline-end:5px; }
+    .chart .lg span { margin-inline-end:14px; }
+    .chart .sc { overflow-x:auto; padding-bottom:10px; }
+    .chart svg { display:block; }
+    .chart .tip { position:absolute; top:34px; pointer-events:none; background:#171717; color:#fff; font-size:12px; padding:6px 9px; border-radius:6px; white-space:nowrap; display:none; z-index:5; }
   </style>
 </head>
 <body>
@@ -205,6 +213,7 @@
     <div class="now idle" id="now"><span class="dot"></span><span id="nowtext">טוען…</span></div>
     <section class="gauge" id="gauge"></section>
     <section class="tiles" id="drain"></section>
+    <section id="trends" dir="ltr"></section>
     <div class="tiles" id="tiles"></div>
     <div class="bar"><div class="chips" id="chips"></div><span id="stamp"></span></div>
     <div id="scan" class="scan"></div>
@@ -326,6 +335,46 @@ async function sttLoad(){
 sttLoad(); setInterval(sttLoad, 30000);
 
 
+let HIST=null;
+const two = n => String(n).padStart(2,'0');
+const stampOf = s => { const d=new Date(s*1000); return d.getDate()+'.'+(d.getMonth()+1)+' '+two(d.getHours())+':'+two(d.getMinutes()); };
+function chart(box, title, series, cap){
+  const H=190, L=16, R=46, T=8, B=34, W=Math.max(1000, box.clientWidth-44);
+  const t0=HIST[0].t, t1=HIST[HIST.length-1].t;
+  const vals=series.flatMap(s=>HIST.map(p=>p[s.key]).filter(v=>v!=null));
+  let top=Math.max(1,...vals); if(cap) top=Math.min(top,cap);
+  const mag=Math.pow(10,Math.floor(Math.log10(top/4))), step=[1,2,2.5,5,10].map(m=>m*mag).find(s=>s*4>=top); if(cap && step*4>cap) step=cap/4; top=step*4;
+  const x=t=>L+(t-t0)/(t1-t0)*(W-L-R), y=v=>T+(1-Math.min(v,top)/top)*(H-T-B);
+  let g='';
+  for(let i=0;i<=4;i++){ const v=step*i; g+='<line x1="'+L+'" x2="'+(W-R)+'" y1="'+y(v)+'" y2="'+y(v)+'" stroke="#ececec"/><text x="'+(W-2)+'" y="'+(y(v)+4)+'" font-size="11" fill="#777" text-anchor="end">'+(+v.toFixed(1)).toLocaleString()+'</text>'; }
+  const d=new Date(t0*1000); d.setMinutes(0,0,0); d.setHours(Math.ceil(d.getHours()/4)*4);
+  for(; d.getTime()/1000<=t1; d.setHours(d.getHours()+4)){ const s=d.getTime()/1000; if(s<t0) continue; const X=x(s), day=d.getHours()<4;
+    if(day) g+='<line x1="'+X+'" x2="'+X+'" y1="'+T+'" y2="'+(H-B)+'" stroke="#dcdcdc"/><text x="'+X+'" y="'+(H-4)+'" font-size="11" font-weight="700" fill="#333" text-anchor="middle">'+d.getDate()+'.'+(d.getMonth()+1)+'</text>';
+    g+='<line x1="'+X+'" x2="'+X+'" y1="'+(H-B)+'" y2="'+(H-B+5)+'" stroke="#999"/><text x="'+X+'" y="'+(H-B+16)+'" font-size="10" fill="#777" text-anchor="middle">'+two(d.getHours())+'</text>'; }
+  series.forEach(s=>{ let path='', pen=false; HIST.forEach(p=>{ const v=p[s.key]; if(v==null){pen=false;return;} path+=(pen?'L':'M')+x(p.t).toFixed(1)+' '+y(v).toFixed(1); pen=true; });
+    g+='<path d="'+path+'" fill="none" stroke="'+s.color+'" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>'; });
+  g+='<line class="cross" y1="'+T+'" y2="'+(H-B)+'" stroke="#555" style="display:none"/>';
+  const el=document.createElement('div'); el.className='chart';
+  el.innerHTML='<h2>'+title+'</h2>'+(series.length>1?'<div class="lg">'+series.map(s=>'<span><i style="background:'+s.color+'"></i>'+s.name+'</span>').join('')+'</div>':'')
+    +'<div class="sc"><svg width="'+W+'" height="'+H+'" role="img">'+g+'</svg></div><div class="tip" dir="rtl"></div>';
+  box.appendChild(el);
+  const sc=el.querySelector('.sc'), svg=el.querySelector('svg'), tip=el.querySelector('.tip'), cross=el.querySelector('.cross');
+  sc.scrollLeft=sc.scrollWidth;
+  svg.onpointermove=e=>{ const px=e.clientX-svg.getBoundingClientRect().left, t=t0+(px-L)/(W-L-R)*(t1-t0);
+    const p=HIST.reduce((a,b)=>Math.abs(b.t-t)<Math.abs(a.t-t)?b:a);
+    cross.setAttribute('x1',x(p.t)); cross.setAttribute('x2',x(p.t)); cross.style.display='';
+    tip.innerHTML=stampOf(p.t)+series.map(s=>'<br>'+s.name+': <b>'+(p[s.key]==null?'∞':p[s.key].toLocaleString())+'</b>').join(''); tip.style.display='block';
+    const at=e.clientX-el.getBoundingClientRect().left; tip.style.left=Math.max(4, at+tip.offsetWidth+20>el.clientWidth ? at-tip.offsetWidth-12 : at+12)+'px'; };
+  svg.onpointerleave=()=>{ tip.style.display='none'; cross.style.display='none'; };
+}
+function renderTrends(){
+  const box=$('trends'); if(!HIST||!HIST.length) return; box.innerHTML='';
+  chart(box,'פרקים בתור, 7 ימים אחרונים',[{key:'queued',name:'בתור',color:'#2a78d6'}]);
+  chart(box,'קצב בשעה (ממוצע נע של 6 שעות)',[{key:'pawed_per_h',name:'קצב Pawed',color:'#2a78d6'},{key:'added_per_h',name:'הצטרפות לתור',color:'#eb6834'}]);
+  chart(box,'סיום התור הצפוי, בשעות (קטע חסר = ∞, התקרה 336 ש׳)',[{key:'eta_h',name:'שעות לסיום',color:'#2a78d6'}],336);
+}
+async function tickTrends(){ try{ const j=await (await fetch('/api/vidsum/logs?history=1')).json(); HIST=j.history; renderTrends(); }catch(e){} }
+tickTrends(); setInterval(tickTrends, 300000);
 let TDAYS=7;
 function dayCountry(T){
   const bd=T.eng_by_day||{}, cs={};

@@ -1,7 +1,7 @@
 """Vidsum server-side: YouTube link -> Gemini (reads the URL itself, so Render's
 blocked IP never touches YouTube) -> detailed RTL summary stored as an article
 served at /vidsum/article/<slug>."""
-import calendar, contextlib, heapq, random, datetime, json, math, os, re, sys, threading, uuid, time, html as _html, unicodedata
+import bisect, calendar, contextlib, heapq, random, datetime, json, math, os, re, sys, threading, uuid, time, html as _html, unicodedata
 import urllib.request, urllib.parse, urllib.error
 
 import multiuser
@@ -1437,6 +1437,47 @@ def queue_drain(jobs):
     eta_h = 0 if not queued else (round(queued / net, 1) if net > 0 else None)
     return {"queued": queued, "added_per_h": round(added / QUEUE_WINDOW_H, 1), "pawed_per_h": round(pawed / QUEUE_WINDOW_H, 1),
             "window_h": QUEUE_WINDOW_H, "eta_h": eta_h}
+
+
+_HIST = {"t": 0.0, "v": None}
+HISTORY_DAYS = 7
+
+
+def queue_history():
+    """The queue_drain numbers for every hour of the last 7 days, rebuilt from when each job joined and when its article was made (so it covers the past,
+    not only since this was added). Jobs that were later dropped from the queue are not in the past counts. Cached 5 minutes."""
+    now = time.time()
+    if _HIST["v"] and now - _HIST["t"] < 300:
+        return _HIST["v"]
+    def epoch(x):
+        try:
+            return calendar.timegm(time.strptime((x or "")[:19], "%Y-%m-%d %H:%M:%S"))
+        except ValueError:
+            return None
+    arts = _article_index_cached()
+    made = {a.get("vid"): epoch(a.get("created")) for a in arts if a.get("vid")}
+    joined, left = [], []
+    for vid, j in _load_jobs().items():
+        st, sub = j.get("status"), epoch(j.get("submitted"))
+        if sub is None or st not in ("needs_transcript", "queued", "running", "done"):
+            continue
+        joined.append(sub)
+        if st == "done":
+            left.append(max(sub, made.get(vid) or epoch(j.get("updated")) or sub))
+    joined.sort()
+    left.sort()
+    pawed = sorted(t for t in (epoch(a.get("created")) for a in arts) if t)
+    win, w = QUEUE_WINDOW_H * 3600, QUEUE_WINDOW_H
+    n = lambda xs, t: bisect.bisect_right(xs, t)
+    times = [int(now // 3600 - k) * 3600 for k in range(HISTORY_DAYS * 24 - 1, -1, -1)] + [int(now)]
+    pts = []
+    for t in times:
+        q = n(joined, t) - n(left, t)
+        a, p = (n(joined, t) - n(joined, t - win)) / w, (n(pawed, t) - n(pawed, t - win)) / w
+        pts.append({"t": t, "queued": q, "added_per_h": round(a, 1), "pawed_per_h": round(p, 1),
+                    "eta_h": 0 if q <= 0 else (round(q / (p - a), 1) if p > a else None)})
+    _HIST.update(t=now, v=pts)
+    return pts
 
 
 def queue_view(limit=80):
@@ -4520,6 +4561,9 @@ def handle_get(handler, path, qs):
         _serve(handler, LOGS_PAGE)
         return True
     if path == "/api/vidsum/logs":
+        if qs.get("history"):
+            handler._json({"ok": True, "history": queue_history()})
+            return True
         jobs = _load_jobs()
         cnt = {}
         for j in jobs.values():
