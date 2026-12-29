@@ -204,6 +204,7 @@
     <p class="sub2">משיכת כתוביות, כתיבת כתבות, הצלחות וכשלונות, בזמן אמת. מתרענן כל כמה שניות.</p>
     <div class="now idle" id="now"><span class="dot"></span><span id="nowtext">טוען…</span></div>
     <section class="gauge" id="gauge"></section>
+    <section class="tiles" id="drain"></section>
     <div class="tiles" id="tiles"></div>
     <div class="bar"><div class="chips" id="chips"></div><span id="stamp"></span></div>
     <div id="scan" class="scan"></div>
@@ -261,8 +262,22 @@ function renderGauge(){
     + '<span style="color:'+col+';font-weight:700">'+msg+'</span>'
     + '<span style="font-size:12px;color:#888">לשם השוואה: חציון 24 השעות ב-14 הימים האחרונים = '+R.median+'</span></div>';
 }
+function renderDrain(){
+  const D = DATA.drain; if(!D){ $('drain').style.display='none'; return; }
+  let eta = '∞', note = 'התור גדל או לא מתקצר בקצב הנוכחי';
+  if(D.eta_h===0){ eta = 'ריק'; note = 'אין פרקים בתור'; }
+  else if(D.eta_h!=null){ const d = new Date(Date.now()+D.eta_h*3600e3);
+    eta = D.eta_h<48 ? Math.round(D.eta_h)+' ש׳' : Math.round(D.eta_h/24)+' ימים';
+    note = 'בערך ב-'+d.toLocaleDateString('he-IL',{weekday:'short',day:'numeric',month:'numeric'})+' '+d.toLocaleTimeString('he-IL',{hour:'2-digit',minute:'2-digit'}); }
+  const t = (v,l,c) => '<div class="tile" style="--c:'+c+'"><b>'+v+'</b><span>'+l+'</span></div>';
+  $('drain').innerHTML = t(D.queued.toLocaleString(),'פרקים בתור (תמלול וכתיבה)','#1556d6')
+    + t(D.added_per_h,'קצב הצטרפות לתור (פרקים בשעה)','#e8a100')
+    + t(D.pawed_per_h,'קצב Pawed (פרקים בשעה)','#2fbf71')
+    + t(eta,'סיום התור הצפוי · '+note+' · לפי '+D.window_h+' השעות האחרונות', D.eta_h==null?'#d33':'#0e7a6e');
+}
 function render(){
   if(!DATA) return;
+  renderDrain();
   renderGauge();
   const sm = DATA.summary;
   const PH = DATA.podcast_hours;

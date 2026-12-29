@@ -1422,6 +1422,23 @@ def relay_queue(limit=15, for_mac=True):
     return out[:limit]
 
 
+QUEUE_WINDOW_H = 6
+
+
+def queue_drain(jobs):
+    """For the log page: how big the queue is, how fast episodes join it, how fast they get pawed, and when it should be empty (eta_h None = never at this pace)."""
+    now = time.time()
+    since = time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(now - QUEUE_WINDOW_H * 3600))
+    waiting = ("needs_transcript", "queued", "running")
+    queued = sum(1 for j in jobs.values() if j.get("status") in waiting)
+    added = sum(1 for j in jobs.values() if j.get("status") in waiting + ("done",) and (j.get("submitted") or "") >= since)
+    pawed = sum(1 for a in _article_index_cached() if (a.get("created") or "")[:19] >= since)
+    net = (pawed - added) / QUEUE_WINDOW_H
+    eta_h = 0 if not queued else (round(queued / net, 1) if net > 0 else None)
+    return {"queued": queued, "added_per_h": round(added / QUEUE_WINDOW_H, 1), "pawed_per_h": round(pawed / QUEUE_WINDOW_H, 1),
+            "window_h": QUEUE_WINDOW_H, "eta_h": eta_h}
+
+
 def queue_view(limit=80):
     """What is waiting, in the order it will be handled, for the log page."""
     now = time.time()
@@ -4508,7 +4525,7 @@ def handle_get(handler, path, qs):
         for j in jobs.values():
             cnt[j.get("status", "?")] = cnt.get(j.get("status", "?"), 0) + 1
         qrows, qtotal = queue_view()
-        handler._json({"ok": True, "now": time.strftime("%Y-%m-%d %H:%M:%S"), "summary": cnt, "total": len(jobs), "podcast_hours": podcast_hours(), "rate": extraction_rate(),
+        handler._json({"ok": True, "now": time.strftime("%Y-%m-%d %H:%M:%S"), "summary": cnt, "total": len(jobs), "podcast_hours": podcast_hours(), "rate": extraction_rate(), "drain": queue_drain(jobs),
                        "events": _recent_events(int((qs.get("limit") or ["300"])[0])), "relay": relay_status_get(),
                        "queue": qrows, "queue_total": qtotal})
         return True
