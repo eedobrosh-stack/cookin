@@ -1154,6 +1154,8 @@ def _write_text(vid, prompt):
 def _run_luna_inner(vid):
     """LunaRoute path: the Mac relay supplied captions; DeepSeek writes the article."""
     with LUNA_WORKER.slot(_write_rank(vid)):
+        if (_load_jobs().get(vid) or {}).get("status") == "parked":
+            return
         _set_job(vid, status="running", started=time.strftime("%Y-%m-%d %H:%M:%S"))
         try:
             with open(os.path.join(TR_DIR, vid + ".json"), encoding="utf-8") as f:
@@ -1219,6 +1221,8 @@ def submit(url, admin, engine=DEFAULT_ENGINE, source=None, owner=None):
     with LOCK:
         jobs = _load_jobs()
         cur = jobs.get(vid)
+        if cur and cur.get("status") == "parked" and source:           # a watcher seeing it again; a person asking by hand revives it
+            return 200, {"ok": True, "id": vid, "status": "parked", "existing": True}
         if cur and cur.get("status") in ("queued", "running", "needs_transcript") and not (
                 engine == "gemini" and cur.get("status") == "needs_transcript"):
             if not source and not cur.get("priority"):          # asked for by hand while it waits: move it to the front
@@ -1425,6 +1429,60 @@ def relay_queue(limit=15, for_mac=True):
 QUEUE_WINDOW_H = 6
 
 
+QUEUE_CAP = int(os.environ.get("VIDSUM_QUEUE_CAP", "50"))      # never more than this many episodes waiting; 0 = no cap
+
+
+def trim_queue(cap=None):
+    """Park (status "parked", nothing is deleted) waiting episodes until at most `cap` are left. Order: non-English first, then English, and only if that
+    is not enough the Israeli politics and tech ones; inside each group round robin over the sources, one episode each in turn, so no show is wiped out
+    before the others give up theirs. A show loses its oldest first (without a transcript before with one). Hand-added episodes are never parked."""
+    cap = QUEUE_CAP if cap is None else cap
+    if cap <= 0:
+        return 0
+    with LOCK:
+        jobs = _load_jobs()
+        waiting = [(v, j) for v, j in jobs.items() if j.get("status") in ("needs_transcript", "queued")]
+        excess = len(waiting) - cap
+        if excess <= 0:
+            return 0
+        chs = {c["id"]: c for c in _load_ch()["channels"]}
+        verticals = {c: ch.get("vertical") for c, ch in chs.items()}
+        groups = [{}, {}, {}]                                          # non-English, English, Israeli politics/tech
+        for v, j in waiting:
+            if j.get("priority"):
+                continue
+            lang = (j.get("language") or (chs.get(j.get("source")) or {}).get("language")
+                    or ("he" if _hebrew_share((j.get("title") or "") + " " + (j.get("channel") or "")) >= 0.3 else "en"))
+            g = 2 if _is_priority_job(j, verticals) else 1 if lang.lower().startswith("en") else 0
+            groups[g].setdefault(j.get("source") or j.get("channel") or "", []).append((v, j))
+        out = []
+        for by_source in groups:
+            lines = [sorted(x, key=lambda kv: (kv[1].get("status") == "queued",
+                                               (kv[1].get("published_at") or kv[1].get("submitted") or "").replace("T", " ")[:19]))
+                     for _, x in sorted(by_source.items(), key=lambda kv: (-len(kv[1]), kv[0]))]
+            depth = 0
+            while len(out) < excess and any(depth < len(x) for x in lines):
+                out += [x[depth] for x in lines if depth < len(x)][:excess - len(out)]
+                depth += 1
+        now = time.strftime("%Y-%m-%d %H:%M:%S")
+        for v, j in out:
+            j.update(status="parked", parked_at=now, updated=now)
+        if out:
+            _save_jobs(jobs)
+    if out:
+        log(f"vidsum queue cap {cap}: parked {len(out)} waiting episodes")
+    return len(out)
+
+
+def _queue_cap_loop():
+    while True:
+        try:
+            trim_queue()
+        except Exception as e:
+            log(f"vidsum queue cap failed: {str(e)[:160]}")
+        time.sleep(30)
+
+
 def queue_drain(jobs):
     """For the log page: how big the queue is, how fast episodes join it, how fast they get pawed, and when it should be empty (eta_h None = never at this pace)."""
     now = time.time()
@@ -1459,9 +1517,11 @@ def queue_history():
     joined, left = [], []
     for vid, j in _load_jobs().items():
         st, sub = j.get("status"), epoch(j.get("submitted"))
-        if sub is None or st not in ("needs_transcript", "queued", "running", "done"):
+        if sub is None or st not in ("needs_transcript", "queued", "running", "done", "parked"):
             continue
         joined.append(sub)
+        if st == "parked":
+            left.append(max(sub, epoch(j.get("parked_at")) or sub))
         if st == "done":
             left.append(max(sub, made.get(vid) or epoch(j.get("updated")) or sub))
     joined.sort()
@@ -2747,7 +2807,7 @@ def _submit_rss(ch, it):
     with LOCK:
         jobs = _load_jobs()
         cur = jobs.get(vid)
-        if cur and cur.get("status") in ("queued", "running", "needs_transcript"):
+        if cur and cur.get("status") in ("queued", "running", "needs_transcript", "parked"):
             return True
         if sum(1 for j in jobs.values() if j.get("status") == "needs_transcript") >= MAX_WAITING:
             return False
@@ -3211,6 +3271,7 @@ def start_background():
     resume_stuck()
     threading.Thread(target=_migrate_lifestyle, daemon=True).start()
     threading.Thread(target=backfill, daemon=True).start()
+    threading.Thread(target=_queue_cap_loop, daemon=True, name="queue-cap").start()
     threading.Thread(target=_watch_loop, daemon=True).start()
     threading.Thread(target=_rss_loop, daemon=True).start()
     threading.Thread(target=_fallback_loop, daemon=True).start()
