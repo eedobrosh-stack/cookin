@@ -1432,9 +1432,27 @@ QUEUE_WINDOW_H = 6
 QUEUE_CAP = int(os.environ.get("VIDSUM_QUEUE_CAP", "50"))      # never more than this many episodes waiting; 0 = no cap
 
 
+PARK_RULE = 2                                                  # bump when the parking order changes: what an older rule parked is judged again
+
+
+def revive_parked():
+    """At startup, before resume_stuck: put back what an older rule parked; the cap loop then trims by the current one."""
+    with LOCK:
+        jobs = _load_jobs()
+        old = [(v, j) for v, j in jobs.items() if j.get("status") == "parked" and j.get("parked_rule") != PARK_RULE]
+        for v, j in old:
+            j["status"] = "queued" if j.get("engine") == "luna" and os.path.exists(os.path.join(TR_DIR, v + ".json")) else "needs_transcript"
+            j.pop("parked_at", None)
+            j.pop("parked_rule", None)
+        if old:
+            _save_jobs(jobs)
+            log(f"vidsum queue cap: revived {len(old)} episodes parked by an older rule")
+    return len(old)
+
+
 def trim_queue(cap=None):
-    """Park (status "parked", nothing is deleted) waiting episodes until at most `cap` are left. Order: non-English first, then English, and only if that
-    is not enough the Israeli politics and tech ones; inside each group round robin over the sources, one episode each in turn, so no show is wiped out
+    """Park (status "parked", nothing is deleted) waiting episodes until at most `cap` are left. Order: languages other than Hebrew and English first, then Hebrew and English together,
+    and only if that is not enough the Israeli politics and tech ones; inside each group round robin over the sources, one episode each in turn, so no show is wiped out
     before the others give up theirs. A show loses its oldest first (without a transcript before with one). Hand-added episodes are never parked."""
     cap = QUEUE_CAP if cap is None else cap
     if cap <= 0:
@@ -1447,13 +1465,13 @@ def trim_queue(cap=None):
             return 0
         chs = {c["id"]: c for c in _load_ch()["channels"]}
         verticals = {c: ch.get("vertical") for c, ch in chs.items()}
-        groups = [{}, {}, {}]                                          # non-English, English, Israeli politics/tech
+        groups = [{}, {}, {}]                                          # other languages, Hebrew and English, Israeli politics/tech
         for v, j in waiting:
             if j.get("priority"):
                 continue
             lang = (j.get("language") or (chs.get(j.get("source")) or {}).get("language")
                     or ("he" if _hebrew_share((j.get("title") or "") + " " + (j.get("channel") or "")) >= 0.3 else "en"))
-            g = 2 if _is_priority_job(j, verticals) else 1 if lang.lower().startswith("en") else 0
+            g = 2 if _is_priority_job(j, verticals) else 1 if lang.lower()[:2] in ("he", "iw", "en") else 0
             groups[g].setdefault(j.get("source") or j.get("channel") or "", []).append((v, j))
         out = []
         for by_source in groups:
@@ -1466,7 +1484,7 @@ def trim_queue(cap=None):
                 depth += 1
         now = time.strftime("%Y-%m-%d %H:%M:%S")
         for v, j in out:
-            j.update(status="parked", parked_at=now, updated=now)
+            j.update(status="parked", parked_at=now, parked_rule=PARK_RULE, updated=now)
         if out:
             _save_jobs(jobs)
     if out:
@@ -3268,6 +3286,7 @@ def start_background():
     threading.Thread(target=_cpu_loop, daemon=True, name="cpu-sampler").start()
     threading.Thread(target=_trim_loop, daemon=True, name="malloc-trim").start()
     threading.Thread(target=_mem_watch, daemon=True, name="mem-watch").start()
+    revive_parked()
     resume_stuck()
     threading.Thread(target=_migrate_lifestyle, daemon=True).start()
     threading.Thread(target=backfill, daemon=True).start()
