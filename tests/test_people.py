@@ -179,7 +179,7 @@ class Pilot(unittest.TestCase):
             os.makedirs(d, exist_ok=True)
         for i in items:
             with open(os.path.join(va.ART_DIR, i["slug"] + ".json"), "w") as f:
-                json.dump({"vid": i["vid"], "title": "T", "channel": "Show", "gems": [{"r": "host", "cs": 5, "ce": 40, "t": "כ", "te": "k"}]}, f)
+                json.dump({"slug": i["slug"], "vid": i["vid"], "title": "T", "channel": "Show", "gems": [{"r": "host", "cs": 5, "ce": 40, "t": "כ", "te": "k"}]}, f)
             with open(os.path.join(va.TR_DIR, i["vid"] + ".json"), "w") as f:
                 json.dump({"transcript": "[0:00] hello", "description": ""}, f)
         calls = []

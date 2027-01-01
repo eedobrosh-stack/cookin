@@ -1,0 +1,99 @@
+"""Creator pages (pilot): the person page and the admin list. Admin only, never indexed."""
+import html
+import urllib.parse
+
+import pawed_people as pp
+import vidsum_articles as va
+
+_e = html.escape
+_TOPIC_EN = dict(zip(va.TOPICS, ["Politics", "Technology", "Economy", "Sport", "Culture", "Health", "True crime", "History", "Comedy"]))
+_T = {
+    "en": {"creator": "Creator", "guest": "Guest", "mentioned": "Mentioned", "all": "All", "moments": "Best moments", "words": "In their words",
+           "about": "Talks about", "apps": "Appearances", "with": "Appears with", "play": "play at", "share": "Share", "claim": "Claim or fix this page",
+           "auto": "Automatic summary", "mostly": "Talks mostly about", "eps": "episodes", "photo": "Photo"},
+    "he": {"creator": "יוצר/ת", "guest": "אורח/ת", "mentioned": "אזכור", "all": "הכול", "moments": "רגעים נבחרים", "words": "במילים שלהם",
+           "about": "מדברים על", "apps": "הופעות", "with": "מופיעים יחד עם", "play": "נגנו מ", "share": "שיתוף", "claim": "זה העמוד שלכם? תקנו או בקשו הסרה",
+           "auto": "תקציר אוטומטי", "mostly": "בעיקר על", "eps": "פרקים", "photo": "צילום"},
+}
+_EXTRA = """body.ltr{direction:ltr;text-align:left}
+.head{display:flex;gap:18px;flex-wrap:wrap;align-items:center}.face{width:84px;height:84px;border-radius:50%;object-fit:cover;background:var(--chip);color:var(--chiptext);display:flex;align-items:center;justify-content:center;font-size:1.5rem;font-weight:700}
+.grow{flex:1;min-width:220px}.muted{color:var(--muted);font-size:.85rem;margin:4px 0}.muted a,.card a{color:var(--accent)}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px}.card{border:1px solid var(--line);border-radius:10px;padding:12px 14px;margin:0 0 10px}
+.chip{display:inline-block;border:1px solid var(--line);border-radius:20px;padding:2px 12px;margin:0 0 6px;font-size:.85rem;background:none;color:inherit;font-family:inherit}
+button.chip{cursor:pointer}button.chip[aria-pressed=true]{background:var(--chip);color:var(--chiptext)}button.chip:disabled{opacity:.5;cursor:default}
+table{border-collapse:collapse;width:100%;font-size:.9rem}td,th{border-bottom:1px solid var(--line);padding:6px 8px;text-align:start}"""
+_FILTER_JS = """<script>document.querySelectorAll('[data-f]').forEach(function(b){b.onclick=function(){var f=b.getAttribute('data-f');
+document.querySelectorAll('[data-f]').forEach(function(x){x.setAttribute('aria-pressed',x===b)});
+document.querySelectorAll('[data-role]').forEach(function(c){c.hidden=f!=='all'&&c.getAttribute('data-role')!==f})}})</script>"""
+
+
+def _doc(title, body, lang):
+    d = ('dir="rtl" lang="he"', "") if lang == "he" else ('dir="ltr" lang="en"', ' class="ltr"')
+    return ('<!doctype html><html %s><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
+            '<meta name="robots" content="noindex,nofollow"><title>%s | Pawed</title><style>%s\n%s</style></head><body%s><div class="wrap">%s</div></body></html>'
+            % (d[0], _e(title), va.CSS % {"a": va.ACCENT}, _EXTRA, d[1], body))
+
+
+def _play(m, second):
+    """YouTube episodes play from the second; podcasts open the article."""
+    if m.get("kind") != "rss":
+        return "https://www.youtube.com/watch?v=%s&t=%ds" % (urllib.parse.quote(m["vid"]), second)
+    return "/vidsum/article/" + urllib.parse.quote(m["slug"])
+
+
+def _section(title, inner):
+    return "<section><h2>%s</h2>%s</section>" % (_e(title), inner) if inner else ""
+
+
+def render_person(p, quotes, reels, lang):
+    t = _T[lang]
+    name = p.get(lang) or p.get("en") or p.get("he")
+    roles = [a["role"] for a in p["apps"]]
+    counts = " · ".join("%s %d" % (t[r], roles.count(r)) for r in pp.ROLES if r in roles)
+    topics = {}
+    for a in p["apps"]:
+        for x in a.get("topics") or []:
+            topics[x] = topics.get(x, 0) + 1
+    topics = [x if lang == "he" else _TOPIC_EN.get(x, x) for x in sorted(topics, key=lambda x: -topics[x])[:5]]
+    shows = list(dict.fromkeys(a["show"] for a in p["apps"] if a["role"] == "creator"))
+    bio = " · ".join(x for x in ((t["creator"] + ": " + ", ".join(shows)) if shows else "", (t["mostly"] + " " + ", ".join(topics[:2])) if topics else "") if x)
+    if p.get("image", "").startswith("https://upload.wikimedia.org/"):
+        face = '<img class="face" src="%s" alt="%s">' % (_e(p["image"]), _e(name))
+        credit = '<p class="muted">%s: %s, Wikimedia Commons</p>' % (t["photo"], _e(p.get("image_credit") or ""))
+    else:
+        face = '<div class="face" aria-hidden="true">%s</div>' % _e("".join(w[0] for w in name.split()[:2]))
+        credit = ""
+    links = " ".join('<a href="%s" rel="noopener nofollow" target="_blank">%s</a>' % (_e(u), _e({"x": "X", "linkedin": "LinkedIn", "web": "Web"}.get(k, k)))
+                     for k, u in (p.get("links") or {}).items() if u.startswith(("https://", "http://")))
+    out = ['<div class="head">%s<div class="grow"><h1>%s</h1>%s<p class="muted">%s</p><p class="muted">%s</p></div></div>%s'
+           '<p><button class="chip" disabled>%s</button> <button class="chip" disabled>%s</button></p>'
+           % (face, _e(name), '<p class="muted">%s <small>(%s)</small></p>' % (_e(bio), t["auto"]) if bio else "", _e(counts), links, credit, t["share"], t["claim"])]
+    out.append(_section(t["moments"], '<div class="grid">%s</div>' % "".join(
+        '<div class="card"><a href="%s">▶ %s</a><p class="muted">%s</p></div>'
+        % (_e(_play(r, r["start"])), _e(r["title_he"] if lang == "he" else r["title_en"]), _e(r["show"])) for r in reels) if reels else ""))
+    out.append(_section(t["words"], "".join(
+        '<div class="card"><p dir="auto">“%s”</p>%s<p class="muted">%s · <a href="%s">▶ %s %s</a></p></div>'
+        % (_e(q["text"]), '<p class="muted" dir="rtl">%s</p>' % _e(q["he"]) if q.get("he") else "", _e(q["show"]),
+           _e(_play(q, pp.seconds(q["ts"]) or 0)), t["play"], _e(q["ts"])) for q in quotes)))
+    out.append(_section(t["about"], "".join('<span class="chip">%s</span> ' % _e(x) for x in topics)))
+    chips = '<p><button class="chip" data-f="all" aria-pressed="true">%s %d</button> %s</p>' % (t["all"], len(roles), " ".join(
+        '<button class="chip" data-f="%s" aria-pressed="false">%s %d</button>' % (r, t[r], roles.count(r)) for r in pp.ROLES if r in roles))
+    out.append(_section(t["apps"], chips + "".join(
+        '<div class="card" data-role="%s"><p class="muted"><span class="chip">%s</span> %s · %s</p><a href="/vidsum/article/%s%s">%s</a><p class="muted">%s</p></div>'
+        % (a["role"], t[a["role"]], _e(a["show"]), _e(a["date"]), urllib.parse.quote(a["slug"]), "" if lang == "he" else "?lang=en",
+           _e((a.get("title_en") if lang == "en" else "") or a["title"]), _e(a.get("line_" + lang) or "")) for a in p["apps"])))
+    out.append(_section(t["with"], "".join(
+        '<a class="chip" href="/person/%s?lang=%s">%s · %d %s</a> ' % (urllib.parse.quote(s), lang, _e(p["with_names"].get(s, {}).get(lang) or s), n, t["eps"])
+        for s, n in sorted(p["with"].items(), key=lambda kv: -kv[1]))))
+    return _doc(name, "".join(out) + _FILTER_JS, lang)
+
+
+def render_list(people, rep):
+    rows = "".join('<tr><td><a href="/person/%s?lang=en">%s</a></td><td>%s</td><td>%d</td></tr>'
+                   % (urllib.parse.quote(s), _e(p["en"] or p["he"]), _e(", ".join(sorted({a["role"] for a in p["apps"]}))), len(p["apps"]))
+                   for s, p in sorted(people.items(), key=lambda kv: (all(a["role"] == "mentioned" for a in kv[1]["apps"]), -len(kv[1]["apps"]))))
+    stats = "".join("<tr><th>%s</th><td>%s</td></tr>" % (_e(k.replace("_", " ")), v) for k, v in rep.items())
+    body = ('<h1>Creator pages pilot</h1><section><table>%s</table></section>'
+            '<p><button class="chip" onclick="this.disabled=true;fetch(\'/api/vidsum/admin/people/pilot\',{method:\'POST\',headers:{\'Content-Type\':\'application/json\'},body:\'{}\'}).then(function(){location.reload()})">Run or resume the pilot</button></p>'
+            '<section><table><tr><th>Person</th><th>Roles</th><th>Episodes</th></tr>%s</table></section>') % (stats, rows)
+    return _doc("Creator pages pilot", body, "en")

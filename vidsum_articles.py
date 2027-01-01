@@ -4284,6 +4284,8 @@ def _set_geo_ctx(handler, qs=None):
 
 
 def handle_get(handler, path, qs):
+    if path.startswith("/person/") or path in ("/vidsum/people", "/vidsum/people/"):
+        return _people_get(handler, path, qs)
     _REQ.roster = _roster_cookie(handler)
     if path == "/api/vidsum/eng":                         # a browser proves it is a person; only then does it learn the GA Measurement ID
         out = {"ok": False}
@@ -5587,7 +5589,41 @@ def _load_reel_reviews():
         return {}
 
 
+def _people_get(handler, path, qs):
+    """Creator pages pilot: admin only, everyone else sees a plain 404."""
+    import pawed_people
+    import pawed_people_page
+    user, status, body = current_user(handler), 404, "Not found"
+    if user and user.get("admin"):
+        store = pawed_people.load_store()
+        people = pawed_people.pages(store, {i.get("vid") for i in public_items()} if store["episodes"] else set())
+        if path.startswith("/vidsum/people"):
+            status, body = 200, pawed_people_page.render_list(people, pawed_people.report(store))
+        else:
+            p = people.get(urllib.parse.unquote(path[len("/person/"):]).strip("/"))
+            if p:
+                lang = "he" if (qs.get("lang") or ["he"])[0] == "he" else "en"
+                status, body = 200, pawed_people_page.render_person(p, *pawed_people.person_media(p, store), lang)
+    data = body.encode("utf-8")
+    handler.send_response(status)
+    handler.send_header("Content-Type", "text/html; charset=utf-8")
+    handler.send_header("Cache-Control", "no-store")
+    handler.send_header("Content-Length", str(len(data)))
+    handler.end_headers()
+    handler.wfile.write(data)
+    return True
+
+
 def handle_post(handler, path, req):
+    if path == "/api/vidsum/admin/people/pilot":
+        user = current_user(handler)
+        if not (user and user.get("admin")):
+            handler._json({"error": "forbidden"}, 403)
+        else:
+            import pawed_people
+            threading.Thread(target=pawed_people.run_pilot, daemon=True, name="people-pilot").start()
+            handler._json({"ok": True})
+        return True
     _REQ.roster = None
     _set_geo_ctx(handler)
     if path == "/api/vidsum/admin/retranscribe":              # admin: queue a podcast episode for a fresh server transcription, optionally in a forced language

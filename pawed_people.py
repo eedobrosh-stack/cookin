@@ -114,7 +114,7 @@ def build_people(episodes, visible, wikidata, archive_counts):
         while slug in people:
             slug, n = "%s-%d" % (base, n), n + 1
         wd = wikidata.get(k) or {}
-        apps = [{"vid": v, "slug": e.get("slug"), "show": e.get("show"), "date": e.get("date") or "", "title": e.get("title") or "", "role": m["role"],
+        apps = [{"vid": v, "slug": e.get("slug"), "show": e.get("show"), "date": e.get("date") or "", "title": e.get("title") or "", "title_en": e.get("title_en") or "", "topics": e.get("topics") or [], "role": m["role"],
                  "line_en": shown_line(m, "en"), "line_he": shown_line(m, "he")} for v, e, m in items]
         apps.sort(key=lambda a: a["date"], reverse=True)
         people[slug] = {"slug": slug, "key": k, "en": en, "he": he, "qid": qid, "image": wd.get("image") or "", "image_credit": wd.get("image_credit") or "",
@@ -126,6 +126,8 @@ def build_people(episodes, visible, wikidata, archive_counts):
             for b in slugs:
                 if a != b:
                     people[a]["with"][b] = people[a]["with"].get(b, 0) + 1
+    for p in people.values():
+        p["with_names"] = {s: {"en": people[s]["en"] or people[s]["he"], "he": people[s]["he"] or people[s]["en"]} for s in p["with"]}
     return people
 
 
