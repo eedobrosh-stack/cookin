@@ -112,3 +112,36 @@ class Wikidata(unittest.TestCase):
     def test_licensed_image_and_links(self):
         m = pp.wikidata_match("Dana Cohen", fetch=fake_wikidata(human("Q1", "Dana Cohen", P18="x.jpg", P2002="danac")))
         self.assertEqual((m["qid"], m["image"], m["image_credit"], m["links"]), ("Q1", "https://upload.wikimedia.org/x.jpg", "Jo, CC BY 4.0", {"x": "https://x.com/danac"}))
+
+
+class Quotes(unittest.TestCase):
+    TR = "[0:10] we did not cut the role we cut\n[0:14] the boring half of it\n[9:00] something else entirely"
+    Q = {"speaker": "Dana Cohen", "text": "we did not cut the role we cut the boring half of it", "ts": "0:10", "sure": True, "he": "לא חתכנו"}
+
+    def test_quote_found_across_lines_near_timestamp(self):
+        self.assertTrue(pp.find_quote(self.TR, "We did not cut the role, we cut the boring half of it.", "0:10"))
+
+    def test_invented_or_far_quote_rejected(self):
+        self.assertFalse(pp.find_quote(self.TR, "We fired the whole team last week", "0:10"))
+        self.assertFalse(pp.find_quote(self.TR, "the boring half of it", "9:00"))
+        self.assertFalse(pp.find_quote(self.TR, "the boring half of it", "soon"))
+
+    def test_only_sure_known_speakers(self):
+        res = {"quotes": [dict(self.Q, sure=False), dict(self.Q, speaker="Someone Else"), self.Q, {"sure": True}, "junk"]}
+        out = pp.parse_quotes(res, self.TR, {"dana cohen"})
+        self.assertEqual([(q["key"], q["ts"], q["he"]) for q in out], [("dana cohen", "0:10", "לא חתכנו")])
+
+    def test_no_model_call_without_creator_or_guest(self):
+        self.assertEqual(pp.extract_quotes("v", self.TR, [{"en": "Elon Musk", "role": "mentioned", "sure": True}]), [])
+
+    def test_reel_owner_needs_a_single_candidate(self):
+        solo = [{"en": "Dana Cohen", "role": "creator", "sure": True}]
+        two = solo + [{"en": "Avi Levi", "role": "creator", "sure": True}]
+        self.assertEqual(pp.reel_owner(solo, "host"), "dana cohen")
+        self.assertIsNone(pp.reel_owner(two, "host"))
+        self.assertIsNone(pp.reel_owner(solo, "unknown"))
+        self.assertIsNone(pp.reel_owner(solo, "guest"))
+
+    def test_description_link_must_match_the_name(self):
+        d = "Follow https://x.com/danacohen and https://x.com/some_sponsor and https://www.linkedin.com/in/dana-cohen-12/."
+        self.assertEqual(pp.links_from_description(d, "Dana Cohen"), {"x": "https://x.com/danacohen", "linkedin": "https://www.linkedin.com/in/dana-cohen-12"})

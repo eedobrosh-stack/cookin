@@ -173,3 +173,94 @@ def wikidata_match(name_en, fetch=_get_json):
             if ii.get("thumburl") and artist and lic:
                 out["image"], out["image_credit"] = ii["thumburl"], artist + ", " + lic
     return out
+
+
+# ------------------------------------------------------------------ quotes, reels, links ---
+_STAMP = re.compile(r"\[((?:\d+:)?\d{1,2}:\d{2})\]")
+_NIQQUD = re.compile(r"[\u0591-\u05c7]")
+
+
+def seconds(ts):
+    if not re.fullmatch(r"(?:\d+:)?\d{1,3}:\d{2}", str(ts or "")):
+        return None
+    n = 0
+    for part in ts.split(":"):
+        n = n * 60 + int(part)
+    return n
+
+
+def _words(text):
+    return re.findall(r"\w+", re.sub(r"['\u2019\u05f3\u05f4\"]", "", _NIQQUD.sub("", text or "")).lower())
+
+
+def find_quote(transcript, quote, ts, window_s=90):
+    """Is the quote really said, word for word, within window_s of its timestamp?"""
+    at, want = seconds(ts), _words(quote)
+    if at is None or not want:
+        return False
+    parts = _STAMP.split(transcript or "")                  # [before, ts, text, ts, text, ...]
+    near = []
+    for stamp, text in zip(parts[1::2], parts[2::2]):
+        if abs(seconds(stamp) - at) <= window_s:
+            near += _words(text)
+    return " %s " % " ".join(want) in " %s " % " ".join(near)
+
+
+def parse_quotes(res, transcript, speakers):
+    quotes = res.get("quotes") if isinstance(res, dict) else None
+    out, count = [], {}
+    for q in quotes if isinstance(quotes, list) else []:
+        if not isinstance(q, dict) or q.get("sure") is not True:
+            continue
+        k, text, ts = pawed_index._key(_s(q.get("speaker"), 80)), _s(q.get("text"), 600), _s(q.get("ts"), 10)
+        if k not in speakers or not 6 <= len(_words(text)) <= 60 or count.get(k, 0) >= 3 or not find_quote(transcript, text, ts):
+            continue
+        count[k] = count.get(k, 0) + 1
+        out.append({"key": k, "text": text, "ts": ts, "he": _s(q.get("he"), 600)})
+    return out
+
+
+def _quote_prompt(transcript, names):
+    return ("Below is part of an episode transcript with [m:ss] timestamps. It does not label who is speaking. People on the episode: " + ", ".join(names) + ".\n"
+            "Pick up to 3 striking quotes per person. text = the exact words as they appear in the transcript, 6 to 60 words, original language, copied not paraphrased; "
+            "ts = the timestamp just before the quote; speaker = the name from the list; evidence = what in the transcript shows this person is the one speaking "
+            "(introduced by name, addressed by name, says who they are, or is the only speaker); sure = true only when that evidence is explicit, otherwise leave the quote out; "
+            "he = a faithful Hebrew translation, empty if the quote is already Hebrew.\n"
+            "Output ONLY one valid JSON object, no markdown, never use the ASCII double-quote character inside a string value. Shape: "
+            '{"quotes":[{"speaker":"","text":"","ts":"","evidence":"","sure":true,"he":""}]}\n\nTRANSCRIPT:\n' + transcript)
+
+
+def extract_quotes(vid, transcript, mentions, part=100000):
+    on_air = [m for m in mentions if m.get("sure") and m.get("role") in ("creator", "guest")]
+    if not on_air or not transcript:
+        return []
+    names, speakers = [m.get("en") or m.get("he") for m in on_air], {_key(m) for m in on_air}
+    found = []
+    for i in range(0, len(transcript), part):
+        with va.tok_ctx("people-quotes", vid):
+            res = va._luna(_quote_prompt(transcript[i:i + part], names), max_tokens=16000)[0]
+        found += (res.get("quotes") or []) if isinstance(res, dict) else []
+    return parse_quotes({"quotes": found}, transcript, speakers)
+
+
+def reel_owner(mentions, gem_role):
+    """The person a reel belongs to, only when the episode leaves one possible answer."""
+    role = {"host": "creator", "guest": "guest"}.get(gem_role)
+    who = [m for m in mentions if m.get("sure") and m.get("role") == role] if role else []
+    return _key(who[0]) if len(who) == 1 else None
+
+
+def links_from_description(description, name_en):
+    """X and LinkedIn addresses in the episode description whose handle spells the person's name."""
+    names = [w.lower() for w in re.findall(r"[A-Za-z]+", name_en or "")]
+    out = {}
+    if len(names) < 2:
+        return out
+    for site, handle in re.findall(r"https?://(?:www\.)?(x\.com|twitter\.com|linkedin\.com/in)/([A-Za-z0-9_\-]+)", description or ""):
+        h = re.sub(r"[^a-z]", "", handle.lower())
+        if names[0] in h and names[-1] in h:
+            if site == "linkedin.com/in":
+                out.setdefault("linkedin", "https://www.linkedin.com/in/" + handle)
+            else:
+                out.setdefault("x", "https://x.com/" + handle)
+    return out
