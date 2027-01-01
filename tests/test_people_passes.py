@@ -67,3 +67,33 @@ class Passes(unittest.TestCase):
                 va._luna("p")
             va._luna("p")
         self.assertEqual(seen, [600, 1800])
+
+
+class NeutralOnAir(unittest.TestCase):
+    def test_creator_and_guest_lines_with_accusations_are_neutral_too(self):
+        m = {"role": "creator", "sensitive": True, "line_en": "Accused the unit of spin", "line_he": "האשים", "context_en": "home robots",
+             "context_he": "רובוטים ביתיים"}
+        self.assertEqual(pp.shown_line(m, "en"), "Talked about home robots")
+        self.assertEqual(pp.shown_line(dict(m, role="guest"), "he"), "דיבר/ה על רובוטים ביתיים")
+        self.assertEqual(pp.shown_line(dict(m, context_en=""), "en"), "Took part in this episode")
+        self.assertEqual(pp.shown_line(dict(m, sensitive=False), "en"), "Accused the unit of spin")
+
+    def test_model_is_told_to_flag_accusations_the_person_makes(self):
+        self.assertIn("made by them or about them", pp._prompt({}, "", ""))
+
+
+class Redo(Passes):
+    def test_episodes_read_under_an_older_rule_are_read_again(self):
+        store = self.run_with(lambda *a: [])
+        for e in store["episodes"].values():
+            e.pop("v")
+        pp._save_store(store)
+        self.run_with(lambda *a: self.calls.append("quotes") or [])
+        self.assertEqual((self.calls.count("names"), self.calls.count("quotes")), (4, 0))
+        self.run_with(lambda *a: [])
+        self.assertEqual(self.calls.count("names"), 4)
+
+
+# Redo reuses the fixture only; Passes' own tests must not run twice
+for _name in [n for n in dir(Passes) if n.startswith("test_")]:
+    setattr(Redo, _name, None)

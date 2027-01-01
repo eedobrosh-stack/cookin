@@ -15,6 +15,7 @@ import pawed_index
 import vidsum_articles as va
 
 ROLES = ("creator", "guest", "mentioned")
+RULES_V = 2                  # bump when the names prompt changes: episodes read under an older one are read again
 STORE_PATH = os.path.join(va.multiuser.DATA_DIR, "vidsum_people.json")
 _RUNNING = threading.Lock()
 
@@ -40,7 +41,7 @@ def _prompt(article, description, feed_author):
             "\"guest\" (interviewed or a main speaker, not a regular) or \"mentioned\"; sure = true only when the text makes the identity and role clear; "
             "line_en / line_he = one sentence on what this person said (creator, guest) or what was said about them (mentioned); "
             "context_en / context_he = a short neutral noun phrase for the topic they came up in (for example \"the election\"); "
-            "sensitive = true if the sentence about them involves any accusation, insult, rumour or allegation, otherwise false.\n"
+            "sensitive = true if that sentence involves any accusation, insult, rumour or allegation, whether made by them or about them, otherwise false.\n"
             "Named individuals only, never shows, companies or roles. At most 30, the most important first. Never invent. "
             "Output ONLY one valid JSON object, no markdown, never use the ASCII double-quote character inside a string value. Shape: "
             '{"people":[{"kind":"person","en":"","he":"","role":"","sure":true,"line_en":"","line_he":"","context_en":"","context_he":"","sensitive":false}]}\n\nEPISODE:\n'
@@ -61,13 +62,19 @@ def parse_mentions(res):
 
 
 def shown_line(m, lang):
-    """A mentioned person's sentence is shown only when the model cleared it; otherwise a neutral one."""
-    if m.get("role") != "mentioned" or m.get("sensitive") is False:
+    """A person's sentence is shown as written only when it is clean; one carrying an accusation (theirs or about them) becomes a neutral one.
+    A mentioned person's sentence must be positively cleared."""
+    mentioned = m.get("role") == "mentioned"
+    if m.get("sensitive") is False or (not mentioned and "sensitive" not in m):
         return m.get("line_" + lang) or ""
     ctx = m.get("context_" + lang) or ""
     if lang == "he":
-        return "נידון בהקשר של " + ctx if ctx else "הוזכר בפרק"
-    return "Discussed in the context of " + ctx if ctx else "Mentioned in this episode"
+        if mentioned:
+            return "נידון בהקשר של " + ctx if ctx else "הוזכר בפרק"
+        return "דיבר/ה על " + ctx if ctx else "השתתף/ה בפרק"
+    if mentioned:
+        return "Discussed in the context of " + ctx if ctx else "Mentioned in this episode"
+    return "Talked about " + ctx if ctx else "Took part in this episode"
 
 
 def _ask(task, vid, prompt, max_tokens):
@@ -382,7 +389,7 @@ def _one_episode(store, item, counts):
         if m["role"] != "mentioned":
             m["links"] = links_from_description(description, m.get("en"))
     store["reels"][vid] = reels
-    store["episodes"][vid] = {"slug": item["slug"], "show": item.get("channel") or article.get("channel") or "", "date": (item.get("released") or "")[:10],
+    store["episodes"][vid] = {"v": RULES_V, "slug": item["slug"], "show": item.get("channel") or article.get("channel") or "", "date": (item.get("released") or "")[:10],
                               "title": article.get("title") or "", "title_en": (article.get("en") or {}).get("title") or "", "lang": item.get("lang") or "",
                               "kind": item.get("kind") or "yt", "topics": item.get("topics") or [], "mentions": mentions}
 
@@ -408,7 +415,7 @@ def run_pilot(limit=200):
         counts = archive_counts({i.get("vid") for i in items.values()})
         for slug in slugs:
             item = items.get(slug)
-            if not item or item["vid"] in store["episodes"]:
+            if not item or (store["episodes"].get(item["vid"]) or {}).get("v") == RULES_V:
                 continue
             try:
                 _one_episode(store, item, counts)
