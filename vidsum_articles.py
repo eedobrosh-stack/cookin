@@ -1114,6 +1114,9 @@ def _job_owner(vid):
     return None
 
 
+_IN_LINE, _LINE_LOCK = set(), threading.Lock()
+
+
 def _run_luna(vid):
     with tok_ctx("article", vid, _job_owner(vid)):
         return _run_luna_inner(vid)
@@ -1153,7 +1156,13 @@ def _write_text(vid, prompt):
 
 def _run_luna_inner(vid):
     """LunaRoute path: the Mac relay supplied captions; DeepSeek writes the article."""
+    with _LINE_LOCK:                                    # a parked and refilled episode may still have its first thread in line
+        if vid in _IN_LINE:
+            return
+        _IN_LINE.add(vid)
     with LUNA_WORKER.slot(_write_rank(vid)):
+        with _LINE_LOCK:
+            _IN_LINE.discard(vid)
         if (_load_jobs().get(vid) or {}).get("status") == "parked":
             return
         _set_job(vid, status="running", started=time.strftime("%Y-%m-%d %H:%M:%S"))
@@ -1435,19 +1444,77 @@ QUEUE_CAP = int(os.environ.get("VIDSUM_QUEUE_CAP", "50"))      # never more than
 PARK_RULE = 2                                                  # bump when the parking order changes: what an older rule parked is judged again
 
 
+def _unpark(vid, j, now):
+    j["status"] = "queued" if j.get("engine") == "luna" and os.path.exists(os.path.join(TR_DIR, vid + ".json")) else "needs_transcript"
+    if j.get("parked_at"):
+        j.setdefault("parked_spans", []).append([j.pop("parked_at"), now])
+    j.pop("parked_rule", None)
+    j["updated"] = now
+
+
 def revive_parked():
     """At startup, before resume_stuck: put back what an older rule parked; the cap loop then trims by the current one."""
     with LOCK:
         jobs = _load_jobs()
         old = [(v, j) for v, j in jobs.items() if j.get("status") == "parked" and j.get("parked_rule") != PARK_RULE]
         for v, j in old:
-            j["status"] = "queued" if j.get("engine") == "luna" and os.path.exists(os.path.join(TR_DIR, v + ".json")) else "needs_transcript"
-            j.pop("parked_at", None)
-            j.pop("parked_rule", None)
+            _unpark(v, j, time.strftime("%Y-%m-%d %H:%M:%S"))
         if old:
             _save_jobs(jobs)
             log(f"vidsum queue cap: revived {len(old)} episodes parked by an older rule")
     return len(old)
+
+
+def _age_key(j):
+    return (j.get("published_at") or j.get("submitted") or "").replace("T", " ")[:19]
+
+
+def _by_group(items, chs, verticals):
+    """[other languages, Hebrew and English, Israeli politics/tech], each {source: [(vid, job)]}"""
+    groups = [{}, {}, {}]
+    for v, j in items:
+        lang = (j.get("language") or (chs.get(j.get("source")) or {}).get("language")
+                or ("he" if _hebrew_share((j.get("title") or "") + " " + (j.get("channel") or "")) >= 0.3 else "en"))
+        g = 2 if _is_priority_job(j, verticals) else 1 if lang.lower()[:2] in ("he", "iw", "en") else 0
+        groups[g].setdefault(j.get("source") or j.get("channel") or "", []).append((v, j))
+    return groups
+
+
+def _round_robin(lines, n):
+    """Up to n items, one from each line in turn."""
+    out, depth = [], 0
+    while len(out) < n and any(depth < len(x) for x in lines):
+        out += [x[depth] for x in lines if depth < len(x)][:n - len(out)]
+        depth += 1
+    return out
+
+
+def refill_queue(cap=None):
+    """The other half of the cap: while fewer than `cap` episodes wait, take parked ones back, so the cap slows the low-priority ones down instead of dropping them.
+    The reverse of the parking order: Israeli politics/tech, then Hebrew and English, then other languages; round robin over sources, newest first."""
+    cap = QUEUE_CAP if cap is None else cap
+    with LOCK:
+        jobs = _load_jobs()
+        parked = [(v, j) for v, j in jobs.items() if j.get("status") == "parked"]
+        room = len(parked) if cap <= 0 else cap - sum(1 for j in jobs.values() if j.get("status") in ("needs_transcript", "queued"))
+        if room <= 0 or not parked:
+            return 0
+        chs = {c["id"]: c for c in _load_ch()["channels"]}
+        verticals = {c: ch.get("vertical") for c, ch in chs.items()}
+        back = []
+        for by_source in reversed(_by_group(parked, chs, verticals)):
+            lines = [sorted(x, key=lambda kv: _age_key(kv[1]), reverse=True) for _, x in sorted(by_source.items())]
+            lines.sort(key=lambda x: _age_key(x[0][1]), reverse=True)
+            back += _round_robin(lines, room - len(back))
+        now = time.strftime("%Y-%m-%d %H:%M:%S")
+        for v, j in back:
+            _unpark(v, j, now)
+        _save_jobs(jobs)
+    for v, j in back:
+        if j["status"] == "queued":                     # it has its transcript: put it back in the writing line
+            threading.Thread(target=_run_luna, args=(v,), daemon=True).start()
+    log(f"vidsum queue cap {cap}: took back {len(back)} parked episodes")
+    return len(back)
 
 
 def trim_queue(cap=None):
@@ -1465,23 +1532,11 @@ def trim_queue(cap=None):
             return 0
         chs = {c["id"]: c for c in _load_ch()["channels"]}
         verticals = {c: ch.get("vertical") for c, ch in chs.items()}
-        groups = [{}, {}, {}]                                          # other languages, Hebrew and English, Israeli politics/tech
-        for v, j in waiting:
-            if j.get("priority"):
-                continue
-            lang = (j.get("language") or (chs.get(j.get("source")) or {}).get("language")
-                    or ("he" if _hebrew_share((j.get("title") or "") + " " + (j.get("channel") or "")) >= 0.3 else "en"))
-            g = 2 if _is_priority_job(j, verticals) else 1 if lang.lower()[:2] in ("he", "iw", "en") else 0
-            groups[g].setdefault(j.get("source") or j.get("channel") or "", []).append((v, j))
         out = []
-        for by_source in groups:
-            lines = [sorted(x, key=lambda kv: (kv[1].get("status") == "queued",
-                                               (kv[1].get("published_at") or kv[1].get("submitted") or "").replace("T", " ")[:19]))
+        for by_source in _by_group([kv for kv in waiting if not kv[1].get("priority")], chs, verticals):
+            lines = [sorted(x, key=lambda kv: (kv[1].get("status") == "queued", _age_key(kv[1])))
                      for _, x in sorted(by_source.items(), key=lambda kv: (-len(kv[1]), kv[0]))]
-            depth = 0
-            while len(out) < excess and any(depth < len(x) for x in lines):
-                out += [x[depth] for x in lines if depth < len(x)][:excess - len(out)]
-                depth += 1
+            out += _round_robin(lines, excess - len(out))
         now = time.strftime("%Y-%m-%d %H:%M:%S")
         for v, j in out:
             j.update(status="parked", parked_at=now, parked_rule=PARK_RULE, updated=now)
@@ -1496,6 +1551,7 @@ def _queue_cap_loop():
     while True:
         try:
             trim_queue()
+            refill_queue()
         except Exception as e:
             log(f"vidsum queue cap failed: {str(e)[:160]}")
         time.sleep(30)
@@ -1532,25 +1588,32 @@ def queue_history():
             return None
     arts = _article_index_cached()
     made = {a.get("vid"): epoch(a.get("created")) for a in arts if a.get("vid")}
-    joined, left = [], []
+    joined, left, out, back = [], [], [], []
     for vid, j in _load_jobs().items():
         st, sub = j.get("status"), epoch(j.get("submitted"))
         if sub is None or st not in ("needs_transcript", "queued", "running", "done", "parked"):
             continue
         joined.append(sub)
+        for p, r in j.get("parked_spans") or []:
+            p, r = epoch(p), epoch(r)
+            if p and r:
+                out.append(p)
+                back.append(r)
         if st == "parked":
             left.append(max(sub, epoch(j.get("parked_at")) or sub))
         if st == "done":
             left.append(max(sub, made.get(vid) or epoch(j.get("updated")) or sub))
     joined.sort()
     left.sort()
+    out.sort()
+    back.sort()
     pawed = sorted(t for t in (epoch(a.get("created")) for a in arts) if t)
     win, w = QUEUE_WINDOW_H * 3600, QUEUE_WINDOW_H
     n = lambda xs, t: bisect.bisect_right(xs, t)
     times = [int(now // 3600 - k) * 3600 for k in range(HISTORY_DAYS * 24 - 1, -1, -1)] + [int(now)]
     pts = []
     for t in times:
-        q = n(joined, t) - n(left, t)
+        q = n(joined, t) - n(left, t) - n(out, t) + n(back, t)
         a, p = (n(joined, t) - n(joined, t - win)) / w, (n(pawed, t) - n(pawed, t - win)) / w
         pts.append({"t": t, "queued": q, "added_per_h": round(a, 1), "pawed_per_h": round(p, 1),
                     "eta_h": 0 if q <= 0 else (round(q / (p - a), 1) if p > a else None)})
