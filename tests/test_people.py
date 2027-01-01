@@ -25,9 +25,6 @@ class Mentions(unittest.TestCase):
         self.assertIn("THE-END", pp._prompt(a, "desc", "author"))
 
 
-if __name__ == "__main__":
-    unittest.main()
-
 
 class Priority(unittest.TestCase):
     def test_people_work_waits_behind_articles_and_translation(self):
@@ -59,8 +56,9 @@ class Identity(unittest.TestCase):
         self.assertEqual(len(out["dana-cohen"]["apps"]), 2)
         self.assertEqual(out["dana-cohen"]["with"], {"avi-levi": 1})
 
-    def test_wikidata_match_merges_across_shows(self):
-        out = build(ep("A", ("Dana Cohen", "guest")), ep("B", ("Dana Cohen", "guest")), wd={"dana cohen": {"qid": "Q1"}})
+    def test_wikidata_match_merges_mentions_across_shows(self):
+        out = build(ep("A", ("Dana Cohen", "mentioned")), ep("B", ("Dana Cohen", "mentioned")), wd={"dana cohen": {"qid": "Q1"}},
+                    counts={"dana cohen": 3})
         self.assertEqual(len(out), 1)
 
     def test_single_word_name_has_no_page(self):
@@ -100,7 +98,7 @@ def human(qid, label, **claims):
     c = {"P31": [{"mainsnak": {"datavalue": {"value": {"id": "Q5"}}}}]}
     for k, v in claims.items():
         c[k] = [{"mainsnak": {"datavalue": {"value": v}}}]
-    return {"id": qid, "labels": {"en": {"value": label}}, "aliases": {}, "claims": c}
+    return {"id": qid, "sitelinks": {str(i): {} for i in range(9)}, "labels": {"en": {"value": label}}, "aliases": {}, "claims": c}
 
 
 class Wikidata(unittest.TestCase):

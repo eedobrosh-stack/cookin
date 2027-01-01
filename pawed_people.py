@@ -36,14 +36,14 @@ def _prompt(article, description, feed_author):
     src = {"show": article.get("channel") or "", "show_author": feed_author or "", "episode_title": article.get("src_title") or article.get("title") or "",
            "episode_description": (description or "")[:3000], "article": _body(article), "article_english": _body(en) if en else ""}
     return ("List the real PERSONS who appear in or are named in this podcast episode (given as a written article of it).\n"
-            "For each: en = full name in usual English spelling; he = the name in Hebrew, empty if unknown; role = \"creator\" (a regular host or owner of the show), "
+            "For each: kind = \"person\" for a real human, \"other\" for a show, company, organisation or place; en = full name in usual English spelling; he = the name in Hebrew, empty if unknown; role = \"creator\" (a regular host or owner of the show), "
             "\"guest\" (interviewed or a main speaker, not a regular) or \"mentioned\"; sure = true only when the text makes the identity and role clear; "
             "line_en / line_he = one sentence on what this person said (creator, guest) or what was said about them (mentioned); "
             "context_en / context_he = a short neutral noun phrase for the topic they came up in (for example \"the election\"); "
             "sensitive = true if the sentence about them involves any accusation, insult, rumour or allegation, otherwise false.\n"
             "Named individuals only, never shows, companies or roles. At most 30, the most important first. Never invent. "
             "Output ONLY one valid JSON object, no markdown, never use the ASCII double-quote character inside a string value. Shape: "
-            '{"people":[{"en":"","he":"","role":"","sure":true,"line_en":"","line_he":"","context_en":"","context_he":"","sensitive":false}]}\n\nEPISODE:\n'
+            '{"people":[{"kind":"person","en":"","he":"","role":"","sure":true,"line_en":"","line_he":"","context_en":"","context_he":"","sensitive":false}]}\n\nEPISODE:\n'
             + json.dumps(src, ensure_ascii=False))
 
 
@@ -51,10 +51,10 @@ def parse_mentions(res):
     people = res.get("people") if isinstance(res, dict) else None
     out = []
     for p in people[:30] if isinstance(people, list) else []:
-        if not isinstance(p, dict) or not (_s(p.get("en")) or _s(p.get("he"))):
+        if not isinstance(p, dict) or not (_s(p.get("en")) or _s(p.get("he"))) or p.get("kind") == "other":
             continue
         role = "creator" if p.get("role") in ("creator", "host") else p.get("role")
-        out.append({"en": _s(p.get("en"), 80), "he": _s(p.get("he"), 80), "role": role if role in ROLES else "mentioned", "sure": p.get("sure") is True,
+        out.append({"kind": "person" if p.get("kind") == "person" else "", "en": _s(p.get("en"), 80), "he": _s(p.get("he"), 80), "role": role if role in ROLES else "mentioned", "sure": p.get("sure") is True,
                     "line_en": _s(p.get("line_en")), "line_he": _s(p.get("line_he")), "context_en": _s(p.get("context_en"), 80),
                     "context_he": _s(p.get("context_he"), 80), "sensitive": p.get("sensitive") is not False})
     return out
@@ -84,8 +84,27 @@ def _key(m):
     return pawed_index._key(m.get("en") or m.get("he"))
 
 
+_TITLES = {"dr", "prof", "professor", "mr", "mrs", "ms", "sir", "rabbi", "president", "senator", "judge", "minister", "coach", "the",
+           "דר", "הרב", "רבי", "פרופ", "פרופסור", "עוד", "השר"}
+
+
+def _full_name(name):
+    """At least two real words once titles are set aside: "Rabbi Dana" and "Dana C." are not full names."""
+    words = [w for w in re.sub(r"[.'\"\u05f3\u05f4]", "", name or "").lower().split() if w not in _TITLES]
+    return len([w for w in words if len(w) >= 2]) >= 2
+
+
+def _same_link(a, b):
+    return a.lower().rstrip("/") == b.lower().rstrip("/")
+
+
+def _corroborated(mention, match):
+    """A name alone does not say which namesake this is: the episode must link to the same account Wikidata lists."""
+    return any(_same_link(u, v) for u in (mention.get("links") or {}).values() for v in (match.get("links") or {}).values())
+
+
 def build_people(episodes, visible, wikidata, archive_counts):
-    """{page slug: Person}. One person per Wikidata ID; without one, same name merges only within one show."""
+    """{page slug: Person}. Same name merges only within one show, unless a Wikidata ID applies: to mentions, or to people on air whose link confirms it."""
     shows = {pawed_index._key(e.get("show")) for e in episodes.values()}
     groups = {}
     for vid, e in sorted(episodes.items()):
@@ -94,16 +113,19 @@ def build_people(episodes, visible, wikidata, archive_counts):
         seen = set()
         for m in e.get("mentions") or []:
             k = _key(m)
-            if not k or k in seen or not m.get("sure") or k in shows or _NOT_A_PERSON.search(m.get("en") or m.get("he")):
+            name = m.get("en") or m.get("he")
+            if not k or k in seen or not m.get("sure") or _NOT_A_PERSON.search(name) or name.lower().startswith("the ") \
+                    or (k in shows and m.get("kind") != "person"):
                 continue
             seen.add(k)
-            qid = (wikidata.get(k) or {}).get("qid")
+            match = wikidata.get(k) or {}
+            qid = match.get("qid") if m["role"] == "mentioned" or _corroborated(m, match) else None
             g = groups.setdefault((k, qid or "show:" + pawed_index._key(e.get("show"))), {"key": k, "qid": qid, "items": []})
             g["items"].append((vid, e, m))
     people, by_vid = {}, {}
     for _, g in sorted(groups.items(), key=lambda kv: (kv[0][0], min(v for v, _, _ in kv[1]["items"]))):
         k, qid, items = g["key"], g["qid"], g["items"]
-        if " " not in k and not qid:
+        if not qid and not _full_name(items[0][2].get("en") or items[0][2].get("he")):
             continue
         if all(m["role"] == "mentioned" for _, _, m in items) and not (qid and archive_counts.get(k, 0) >= 3):
             continue
@@ -113,7 +135,7 @@ def build_people(episodes, visible, wikidata, archive_counts):
         n = 2
         while slug in people:
             slug, n = "%s-%d" % (base, n), n + 1
-        wd = wikidata.get(k) or {}
+        wd = (wikidata.get(k) or {}) if qid else {}
         apps = [{"vid": v, "slug": e.get("slug"), "show": e.get("show"), "date": e.get("date") or "", "title": e.get("title") or "", "title_en": e.get("title_en") or "", "topics": e.get("topics") or [], "role": m["role"],
                  "line_en": shown_line(m, "en"), "line_he": shown_line(m, "he")} for v, e, m in items]
         apps.sort(key=lambda a: a["date"], reverse=True)
@@ -152,12 +174,12 @@ def wikidata_match(name_en, fetch=_get_json):
     ids = [r["id"] for r in found.get("search") or []]
     if not ids:
         return None
-    ents = fetch(api + urllib.parse.urlencode({"action": "wbgetentities", "ids": "|".join(ids), "props": "claims|labels|aliases", "languages": "en|he"}))
+    ents = fetch(api + urllib.parse.urlencode({"action": "wbgetentities", "ids": "|".join(ids), "props": "claims|labels|aliases|sitelinks", "languages": "en|he"}))
     want, hits = name_en.strip().casefold(), []
     for e in (ents.get("entities") or {}).values():
         names = [l.get("value", "") for l in (e.get("labels") or {}).values()]
         names += [a.get("value", "") for al in (e.get("aliases") or {}).values() for a in al]
-        if (_claim(e, "P31") or {}).get("id") == "Q5" and want in (n.casefold() for n in names):
+        if (_claim(e, "P31") or {}).get("id") == "Q5" and len(e.get("sitelinks") or {}) >= 5 and want in (n.casefold() for n in names):
             hits.append(e)
     if len(hits) != 1:
         return None
@@ -253,8 +275,18 @@ def extract_quotes(vid, transcript, mentions, part=100000):
 def reel_owner(mentions, gem_role):
     """The person a reel belongs to, only when the episode leaves one possible answer."""
     role = {"host": "creator", "guest": "guest"}.get(gem_role)
-    who = [m for m in mentions if m.get("sure") and m.get("role") == role] if role else []
-    return _key(who[0]) if len(who) == 1 else None
+    who = [m for m in mentions if m.get("role") == role] if role else []
+    return _key(who[0]) if len(who) == 1 and who[0].get("sure") else None
+
+
+def reels_for(gems, mentions):
+    """The episode's moments that have one possible owner. A moment the gem scorer flagged as risky never goes on a person's page."""
+    out = []
+    for g in gems or []:
+        who = None if g.get("risk") else reel_owner(mentions, g.get("r"))
+        if who:
+            out.append({"key": who, "start": int(g.get("cs") or 0), "title_he": g.get("t") or "", "title_en": g.get("te") or g.get("t") or ""})
+    return out
 
 
 def links_from_description(description, name_en):
@@ -264,8 +296,9 @@ def links_from_description(description, name_en):
     if len(names) < 2:
         return out
     for site, handle in re.findall(r"https?://(?:www\.)?(x\.com|twitter\.com|linkedin\.com/in)/([A-Za-z0-9_\-]+)", description or ""):
-        h = re.sub(r"[^a-z]", "", handle.lower())
-        if names[0] in h and names[-1] in h:
+        first, last = names[0], names[-1]
+        letters, parts = re.sub(r"[^a-z]", "", handle.lower()), re.split(r"[-_]", handle.lower())[:2]
+        if letters in (first + last, last + first) or parts in ([first, last], [last, first]):
             if site == "linkedin.com/in":
                 out.setdefault("linkedin", "https://www.linkedin.com/in/" + handle)
             else:
@@ -311,10 +344,12 @@ def _read(directory, name):
         return json.load(f)
 
 
-def _archive_counts():
-    """How many articles name each person, from the entities the index already stores."""
+def archive_counts(visible):
+    """How many public articles name each person, from the entities the index already stores."""
     counts = {}
     for a in va._article_index():
+        if a.get("vid") not in visible:
+            continue
         for k in {_key(p) for p in (a.get("ent") or {}).get("people") or []}:
             counts[k] = counts.get(k, 0) + 1
     return counts
@@ -326,11 +361,7 @@ def _one_episode(store, item, counts):
     description = tr.get("description") or ""
     mentions = extract_mentions(dict(article, vid=vid), description)
     quotes = extract_quotes(vid, tr.get("transcript") or "", mentions)
-    reels = []
-    for g in article.get("gems") or []:
-        who = reel_owner(mentions, g.get("r"))
-        if who:
-            reels.append({"key": who, "start": int(g.get("cs") or 0), "title_he": g.get("t") or "", "title_en": g.get("te") or g.get("t") or ""})
+    reels = reels_for(article.get("gems"), mentions)
     for m in mentions:
         k = _key(m)
         if counts.get(k):
@@ -352,12 +383,14 @@ def _one_episode(store, item, counts):
 def run_pilot(limit=200):
     if not _RUNNING.acquire(blocking=False):
         return
+    began, store = time.time(), load_store()
+    before = store["run"].get("seconds") or 0
+    store["run"] = dict(store["run"], failed="", started=store["run"].get("started") or began, finished=None)
     try:
         items = {i["slug"]: i for i in va.public_items()}
-        store = load_store()
         slugs = store["run"].get("slugs") or pick_pilot(list(items.values()), lambda v: os.path.exists(os.path.join(va.TR_DIR, v + ".json")))[:limit]
-        store["run"] = dict(store["run"], slugs=slugs, started=store["run"].get("started") or time.time(), finished=None)
-        counts = _archive_counts()
+        store["run"]["slugs"] = slugs
+        counts = archive_counts({i.get("vid") for i in items.values()})
         for slug in slugs:
             item = items.get(slug)
             if not item or item["vid"] in store["episodes"]:
@@ -368,14 +401,22 @@ def run_pilot(limit=200):
             except Exception as e:
                 store["errors"][item["vid"]] = str(e)[:200]
                 va.log(f"people pilot {slug}: {str(e)[:160]}")
+            store["run"]["seconds"] = before + time.time() - began
             _save_store(store)
         store["run"]["finished"] = time.time()
-        _save_store(store)
+    except Exception as e:
+        store["run"]["failed"] = str(e)[:200]
+        va.log(f"people pilot stopped: {str(e)[:160]}")
     finally:
-        _RUNNING.release()
+        try:
+            store["run"]["seconds"] = before + time.time() - began
+            _save_store(store)
+        finally:
+            _RUNNING.release()
 
 
 def pages(store, visible=None):
+    """visible: episode ids the pages may draw on (None = every stored one)."""
     return build_people(store["episodes"], set(store["episodes"]) if visible is None else visible, store["wikidata"], store["counts"])
 
 
@@ -404,11 +445,11 @@ def _tokens():
     return tin, tout
 
 
-def report(store):
-    people = pages(store)
+def report(store, visible=None):
+    people = pages(store, visible)
     on_air = [p for p in people.values() if any(a["role"] != "mentioned" for a in p["apps"])]
     rich = sum(1 for p in on_air if any(person_media(p, store)))
     run, (tin, tout) = store.get("run") or {}, _tokens()
     return {"episodes": len(run.get("slugs") or []), "done": len(store["episodes"]), "errors": len(store["errors"]), "pages": len(people),
             "creator_guest": len(on_air), "with_quote_or_reel": rich, "yield_pct": round(100 * rich / len(on_air)) if on_air else 0,
-            "tokens_in": tin, "tokens_out": tout, "seconds": int((run.get("finished") or time.time()) - run["started"]) if run.get("started") else 0}
+            "tokens_in": tin, "tokens_out": tout, "seconds": int(run.get("seconds") or 0), "running": _RUNNING.locked(), "failed": run.get("failed") or ""}

@@ -67,7 +67,7 @@ My call: a single-word name gets no page unless matched to a Wikidata person.
 
 **Pass 2 (creators and guests):** input is the stored transcript. Output quotes with timestamp and the evidence that this person is the speaker. A quote is kept only if (a) code finds its words in the transcript near that time and (b) the speaker is clear. Transcripts do not label speakers, so doubtful attribution means no quote. No transcript means no quotes for that episode.
 
-**Identity:** Wikidata ID when matched; otherwise normalized name. Same name without an ID merges only when the shows overlap; otherwise two pages. Admin can merge, split, edit, hide.
+**Identity:** Wikidata ID when matched; for creators and guests a name match alone is not enough (the episode description must link to an account Wikidata lists, since a namesake's photo on the wrong page is the worst failure). Otherwise normalized name. Same name without an ID merges only when the shows overlap; otherwise two pages. Admin can merge, split, edit, hide.
 
 **Model and load:** the existing LunaRoute writer model, with no new paid services in the pilot, at the lowest priority so new articles are never delayed. Storage on the server data disk (builder's choice of format).
 
