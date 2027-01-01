@@ -605,6 +605,11 @@ def backfill_topics(limit=12, redo=False, only=None):
 LUNA_HTTP = _WriteGate(int(os.environ.get("LUNA_HTTP", "4")))      # every LunaRoute call in the process (org limit: 4 active + 8 background). Article writing is served first; with 3 writers one slot stays for translation, reels and headlines
 
 
+def _http_rank(task):
+    """Article writing first, creator-page work last, everything else between."""
+    return 0 if task == "article" else 2 if (task or "").startswith("people") else 1
+
+
 def _luna(prompt, max_tokens=24000):
     key = (secret("LUNAROUTE_API_KEY") or "").strip()
     if not key:
@@ -616,7 +621,7 @@ def _luna(prompt, max_tokens=24000):
                                      headers={"Authorization": "Bearer " + key, "anthropic-version": "2023-06-01",
                                               "content-type": "application/json"})
         try:
-            with LUNA_HTTP.slot(0 if (getattr(_TOK, "c", None) or {}).get("task") == "article" else 1):
+            with LUNA_HTTP.slot(_http_rank((getattr(_TOK, "c", None) or {}).get("task"))):
                 with urllib.request.urlopen(req, timeout=1800) as r:
                     res = json.loads(r.read().decode())
         except urllib.error.HTTPError as e:
