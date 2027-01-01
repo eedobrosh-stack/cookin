@@ -32,21 +32,20 @@ class _WriteGate:
     def __init__(self, slots):
         self.free, self.wait, self.n, self.cv = slots, [], 0, threading.Condition()
 
-    def acquire(self, rank, keep=0):
-        """keep: slots this caller must leave free for others."""
+    def acquire(self, rank):
         with self.cv:
             self.n += 1
             me = (rank, self.n)
             heapq.heappush(self.wait, me)
-            while not (self.free > keep and self.wait[0] == me):
+            while not (self.free > 0 and self.wait[0] == me):
                 self.cv.wait()
             heapq.heappop(self.wait)
             self.free -= 1
             self.cv.notify_all()
 
     @contextlib.contextmanager
-    def slot(self, rank, keep=0):
-        self.acquire(rank, keep)
+    def slot(self, rank):
+        self.acquire(rank)
         try:
             yield
         finally:
@@ -611,11 +610,6 @@ def _http_rank(task):
     return 0 if task == "article" else 2 if (task or "").startswith("people") else 1
 
 
-def _http_keep(task):
-    """A creator-page call can run for minutes, so it starts only while another slot stays free."""
-    return 1 if (task or "").startswith("people") else 0
-
-
 def _luna(prompt, max_tokens=24000):
     key = (secret("LUNAROUTE_API_KEY") or "").strip()
     if not key:
@@ -627,8 +621,7 @@ def _luna(prompt, max_tokens=24000):
                                      headers={"Authorization": "Bearer " + key, "anthropic-version": "2023-06-01",
                                               "content-type": "application/json"})
         try:
-            task = (getattr(_TOK, "c", None) or {}).get("task")
-            with LUNA_HTTP.slot(_http_rank(task), _http_keep(task)):
+            with LUNA_HTTP.slot(_http_rank((getattr(_TOK, "c", None) or {}).get("task"))):
                 with urllib.request.urlopen(req, timeout=1800) as r:
                     res = json.loads(r.read().decode())
         except urllib.error.HTTPError as e:

@@ -64,19 +64,22 @@ class Review(unittest.TestCase):
         self.assertIn("disk full", pp.load_store()["run"]["failed"])
         self.assertFalse(pp.report(pp.load_store())["running"])
 
-    def test_i8_people_work_leaves_a_model_slot_free(self):
-        gate, got = va._WriteGate(2), threading.Event()
-        gate.acquire(0)
-        t = threading.Thread(target=lambda: (gate.acquire(2, keep=1), got.set()), daemon=True)
-        t.start()
-        self.assertFalse(got.wait(0.2))
-        with gate.slot(1):                      # other work still gets the last slot
-            pass
-        with gate.cv:
-            gate.free += 1
-            gate.cv.notify_all()
-        self.assertTrue(got.wait(1))
-        self.assertEqual((va._http_keep("people-quotes"), va._http_keep("article"), va._http_keep(None)), (1, 0, 0))
+    def test_people_call_runs_while_the_three_article_writers_are_busy(self):
+        import io
+        gate, done = va._WriteGate(4), threading.Event()
+        for _ in range(3):
+            gate.acquire(0)
+
+        def call():
+            with va.tok_ctx("people", "v"):
+                va._luna("p")
+            done.set()
+
+        reply = lambda *a, **k: io.BytesIO(b'{"content":[{"type":"text","text":"{}"}],"usage":{}}')
+        with mock.patch.object(va, "LUNA_HTTP", gate), mock.patch.object(va, "secret", lambda n: "k"), \
+                mock.patch.object(va.urllib.request, "urlopen", reply):
+            threading.Thread(target=call, daemon=True).start()
+            self.assertTrue(done.wait(2))
 
     def test_i9_mention_counts_use_public_episodes_only(self):
         arts = [{"vid": v, "ent": {"people": [{"en": "Elon Musk"}]}} for v in ("pub", "priv1", "priv2")]
