@@ -268,7 +268,7 @@ def _quote_prompt(transcript, names):
             '{"quotes":[{"speaker":"","text":"","ts":"","evidence":"","sure":true,"he":""}]}\n\nTRANSCRIPT:\n' + transcript)
 
 
-def extract_quotes(vid, transcript, mentions, part=100000):
+def extract_quotes(vid, transcript, mentions, part=12000):
     on_air = [m for m in mentions if m.get("sure") and m.get("role") in ("creator", "guest")]
     if not on_air or not transcript:
         return []
@@ -316,7 +316,7 @@ def links_from_description(description, name_en):
 
 # ------------------------------------------------------------------ pilot ---
 def empty_store():
-    return {"episodes": {}, "quotes": {}, "reels": {}, "wikidata": {}, "counts": {}, "errors": {}, "run": {}}
+    return {"episodes": {}, "quotes": {}, "reels": {}, "wikidata": {}, "counts": {}, "errors": {}, "quote_errors": {}, "run": {}}
 
 
 def load_store():
@@ -368,7 +368,6 @@ def _one_episode(store, item, counts):
     article, tr = _read(va.ART_DIR, item["slug"]), _read(va.TR_DIR, vid)
     description = tr.get("description") or ""
     mentions = extract_mentions(dict(article, vid=vid), description)
-    quotes = extract_quotes(vid, tr.get("transcript") or "", mentions)
     reels = reels_for(article.get("gems"), mentions)
     for m in mentions:
         k = _key(m)
@@ -382,13 +381,19 @@ def _one_episode(store, item, counts):
     for m in mentions:
         if m["role"] != "mentioned":
             m["links"] = links_from_description(description, m.get("en"))
-    store["quotes"][vid], store["reels"][vid] = quotes, reels
+    store["reels"][vid] = reels
     store["episodes"][vid] = {"slug": item["slug"], "show": item.get("channel") or article.get("channel") or "", "date": (item.get("released") or "")[:10],
                               "title": article.get("title") or "", "title_en": (article.get("en") or {}).get("title") or "", "lang": item.get("lang") or "",
                               "kind": item.get("kind") or "yt", "topics": item.get("topics") or [], "mentions": mentions}
 
 
+def _quotes_for(store, vid):
+    transcript = _read(va.TR_DIR, vid).get("transcript") or ""
+    store["quotes"][vid] = extract_quotes(vid, transcript, store["episodes"][vid]["mentions"])
+
+
 def run_pilot(limit=200):
+    """Two passes: names and roles for every episode first (pages appear at once), then the slower quotes."""
     if not _RUNNING.acquire(blocking=False):
         return
     began, store = time.time(), load_store()
@@ -411,6 +416,18 @@ def run_pilot(limit=200):
             except Exception as e:
                 store["errors"][item["vid"]] = str(e)[:200]
                 va.log(f"people pilot {slug}: {str(e)[:160]}")
+            store["run"]["seconds"] = before + time.time() - began
+            _save_store(store)
+        for slug in slugs:
+            vid = (items.get(slug) or {}).get("vid")
+            if vid not in store["episodes"] or vid in store["quotes"]:
+                continue
+            try:
+                _quotes_for(store, vid)
+                store["quote_errors"].pop(vid, None)
+            except Exception as e:
+                store["quote_errors"][vid] = str(e)[:200]
+                va.log(f"people pilot quotes {slug}: {str(e)[:160]}")
             store["run"]["seconds"] = before + time.time() - began
             _save_store(store)
         store["run"]["finished"] = time.time()
@@ -460,6 +477,7 @@ def report(store, visible=None):
     on_air = [p for p in people.values() if any(a["role"] != "mentioned" for a in p["apps"])]
     rich = sum(1 for p in on_air if any(person_media(p, store)))
     run, (tin, tout) = store.get("run") or {}, _tokens()
-    return {"episodes": len(run.get("slugs") or []), "done": len(store["episodes"]), "errors": len(store["errors"]), "pages": len(people),
+    return {"episodes": len(run.get("slugs") or []), "done": len(store["episodes"]), "quotes_done": len(store["quotes"]),
+            "errors": len(store["errors"]) + len(store.get("quote_errors") or {}), "pages": len(people),
             "creator_guest": len(on_air), "with_quote_or_reel": rich, "yield_pct": round(100 * rich / len(on_air)) if on_air else 0,
             "tokens_in": tin, "tokens_out": tout, "seconds": int(run.get("seconds") or 0), "running": _RUNNING.locked(), "failed": run.get("failed") or ""}

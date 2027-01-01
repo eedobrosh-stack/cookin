@@ -610,29 +610,35 @@ def _http_rank(task):
     return 0 if task == "article" else 1
 
 
+def _http_limits(task):
+    """(seconds, attempts) for one model call. A stuck creator-page call is dropped sooner: the pilot retries it on a later run."""
+    return (600, 2) if (task or "").startswith("people") else (1800, 4)
+
+
 def _luna(prompt, max_tokens=24000):
     key = (secret("LUNAROUTE_API_KEY") or "").strip()
     if not key:
         raise RuntimeError("LUNAROUTE_API_KEY missing")
     body = {"model": LUNA_MODEL, "max_tokens": max_tokens, "messages": [{"role": "user", "content": prompt}]}
     last = None
-    for attempt in range(4):
+    timeout, tries = _http_limits((getattr(_TOK, "c", None) or {}).get("task"))
+    for attempt in range(tries):
         req = urllib.request.Request(LUNA_URL + "/v1/messages", data=json.dumps(body).encode(),
                                      headers={"Authorization": "Bearer " + key, "anthropic-version": "2023-06-01",
                                               "content-type": "application/json"})
         try:
             with LUNA_HTTP.slot(_http_rank((getattr(_TOK, "c", None) or {}).get("task"))):
-                with urllib.request.urlopen(req, timeout=1800) as r:
+                with urllib.request.urlopen(req, timeout=timeout) as r:
                     res = json.loads(r.read().decode())
         except urllib.error.HTTPError as e:
             last = e.read().decode()[:400]
-            if e.code in (429, 500, 502, 503, 529) and attempt < 3:
+            if e.code in (429, 500, 502, 503, 529) and attempt < tries - 1:
                 time.sleep(15 * (attempt + 1) + random.random() * 10)
                 continue
             raise RuntimeError(f"luna {e.code}: {last}")
         except (TimeoutError, urllib.error.URLError, ConnectionError, OSError) as e:      # LunaRoute queues instead of failing: a slow call is not a failed one, ask again
             last = str(e)[:200]
-            if attempt < 3:
+            if attempt < tries - 1:
                 log(f"vidsum luna slow/unreachable (attempt {attempt + 1}): {last}")
                 time.sleep(20)
                 continue
