@@ -1132,7 +1132,7 @@ class Handler(SimpleHTTPRequestHandler):
             if p == "/":
                 if vidsum_articles.handle_get(self, "/vidsum", {}):
                     return
-            if not p.startswith(("/vidsum", "/a/", "/r/", "/moment/", "/reel/", "/api/vidsum/", "/auth/", "/api/me", "/podscanner", "/api/podscanner/")):
+            if not p.startswith(("/vidsum", "/a/", "/r/", "/moment/", "/reel/", "/person/", "/api/vidsum/", "/auth/", "/api/me", "/podscanner", "/api/podscanner/")):
                 self._json({"error": "not found"}, 404); return
         elif secret_flag("PAWED_REDIRECT") and (self._is_main_host() or (self.headers.get("Host") or "").split(":")[0].lower() == "cookin.jarcud.com") \
                 and (p in ("/vidsum", "/vidsum/") or p.startswith(("/vidsum/v1", "/vidsum/sources", "/vidsum/logs", "/vidsum/articles", "/vidsum/article/", "/vidsum/news"))):
