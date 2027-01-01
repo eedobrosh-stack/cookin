@@ -627,7 +627,10 @@ def _luna(prompt, max_tokens=24000):
                                      headers={"Authorization": "Bearer " + key, "anthropic-version": "2023-06-01",
                                               "content-type": "application/json"})
         try:
-            with LUNA_HTTP.slot(_http_rank((getattr(_TOK, "c", None) or {}).get("task"))):
+            c, asked = getattr(_TOK, "c", None) or {}, time.time()
+            with LUNA_HTTP.slot(_http_rank(c.get("task"))):
+                if (c.get("task") or "").startswith("people"):
+                    log(f"{c['task']} {c.get('vid')}: got a model slot after {int(time.time() - asked)}s")
                 with urllib.request.urlopen(req, timeout=timeout) as r:
                     res = json.loads(r.read().decode())
         except urllib.error.HTTPError as e:

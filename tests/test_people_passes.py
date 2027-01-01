@@ -68,6 +68,16 @@ class Passes(unittest.TestCase):
             va._luna("p")
         self.assertEqual(seen, [600, 1800])
 
+    def test_people_calls_log_when_they_get_a_model_slot(self):
+        lines = []
+        reply = lambda *a, **k: io.BytesIO(b'{"content":[{"type":"text","text":"{}"}],"usage":{}}')
+        with mock.patch.object(va, "secret", lambda n: "k"), mock.patch.object(va.urllib.request, "urlopen", reply), \
+                mock.patch.object(va, "log", lines.append):
+            with va.tok_ctx("people", "v1"):
+                va._luna("p")
+            va._luna("p")
+        self.assertEqual(lines, ["people v1: got a model slot after 0s"])
+
 
 class NeutralOnAir(unittest.TestCase):
     def test_creator_and_guest_lines_with_accusations_are_neutral_too(self):
