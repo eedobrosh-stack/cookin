@@ -2,9 +2,13 @@
 
 Design: docs/superpowers/specs/2027-01-01-creators-profiles-design.md
 """
+import html
 import json
 import re
+import urllib.parse
+import urllib.request
 
+import pawed_index
 import vidsum_articles as va
 
 ROLES = ("creator", "guest", "mentioned")
@@ -65,3 +69,107 @@ def extract_mentions(article, description="", feed_author=""):
     with va.tok_ctx("people", article.get("vid")):
         res = va._luna(_prompt(article, description, feed_author), max_tokens=12000)[0]
     return parse_mentions(res)
+
+
+# ------------------------------------------------------------------ identity ---
+_NOT_A_PERSON = re.compile(r"\b(podcast|panel|institute|radio|fm|news|show|council|committee|university)\b|פודקאסט|פאנל|המכון", re.I)
+
+
+def _key(m):
+    return pawed_index._key(m.get("en") or m.get("he"))
+
+
+def build_people(episodes, visible, wikidata, archive_counts):
+    """{page slug: Person}. One person per Wikidata ID; without one, same name merges only within one show."""
+    shows = {pawed_index._key(e.get("show")) for e in episodes.values()}
+    groups = {}
+    for vid, e in sorted(episodes.items()):
+        if vid not in visible:
+            continue
+        seen = set()
+        for m in e.get("mentions") or []:
+            k = _key(m)
+            if not k or k in seen or not m.get("sure") or k in shows or _NOT_A_PERSON.search(m.get("en") or m.get("he")):
+                continue
+            seen.add(k)
+            qid = (wikidata.get(k) or {}).get("qid")
+            g = groups.setdefault((k, qid or "show:" + pawed_index._key(e.get("show"))), {"key": k, "qid": qid, "items": []})
+            g["items"].append((vid, e, m))
+    people, by_vid = {}, {}
+    for _, g in sorted(groups.items(), key=lambda kv: (kv[0][0], min(v for v, _, _ in kv[1]["items"]))):
+        k, qid, items = g["key"], g["qid"], g["items"]
+        if " " not in k and not qid:
+            continue
+        if all(m["role"] == "mentioned" for _, _, m in items) and not (qid and archive_counts.get(k, 0) >= 3):
+            continue
+        en = next((m["en"] for _, _, m in items if m["en"]), "")
+        he = next((m["he"] for _, _, m in items if m["he"]), "")
+        base = slug = va.slugify(en or he)
+        n = 2
+        while slug in people:
+            slug, n = "%s-%d" % (base, n), n + 1
+        wd = wikidata.get(k) or {}
+        apps = [{"vid": v, "slug": e.get("slug"), "show": e.get("show"), "date": e.get("date") or "", "title": e.get("title") or "", "role": m["role"],
+                 "line_en": shown_line(m, "en"), "line_he": shown_line(m, "he")} for v, e, m in items]
+        apps.sort(key=lambda a: a["date"], reverse=True)
+        people[slug] = {"slug": slug, "key": k, "en": en, "he": he, "qid": qid, "image": wd.get("image") or "", "image_credit": wd.get("image_credit") or "",
+                        "links": dict(wd.get("links") or {}), "apps": apps, "with": {}}
+        for a in apps:
+            by_vid.setdefault(a["vid"], []).append(slug)
+    for slugs in by_vid.values():
+        for a in slugs:
+            for b in slugs:
+                if a != b:
+                    people[a]["with"][b] = people[a]["with"].get(b, 0) + 1
+    return people
+
+
+# ------------------------------------------------------------------ wikidata ---
+def _get_json(url):
+    req = urllib.request.Request(url, headers={"User-Agent": "pawed/1.0 (https://pawed.io)"})
+    with urllib.request.urlopen(req, timeout=20) as r:
+        return json.loads(r.read().decode())
+
+
+def _claim(entity, prop):
+    try:
+        return entity["claims"][prop][0]["mainsnak"]["datavalue"]["value"]
+    except (KeyError, IndexError, TypeError):
+        return None
+
+
+def wikidata_match(name_en, fetch=_get_json):
+    """The one human on Wikidata with exactly this name, or None. Network errors raise (the caller must not cache them)."""
+    api = "https://www.wikidata.org/w/api.php?format=json&"
+    found = fetch(api + urllib.parse.urlencode({"action": "wbsearchentities", "language": "en", "type": "item", "limit": 7, "search": name_en}))
+    ids = [r["id"] for r in found.get("search") or []]
+    if not ids:
+        return None
+    ents = fetch(api + urllib.parse.urlencode({"action": "wbgetentities", "ids": "|".join(ids), "props": "claims|labels|aliases", "languages": "en|he"}))
+    want, hits = name_en.strip().casefold(), []
+    for e in (ents.get("entities") or {}).values():
+        names = [l.get("value", "") for l in (e.get("labels") or {}).values()]
+        names += [a.get("value", "") for al in (e.get("aliases") or {}).values() for a in al]
+        if (_claim(e, "P31") or {}).get("id") == "Q5" and want in (n.casefold() for n in names):
+            hits.append(e)
+    if len(hits) != 1:
+        return None
+    e = hits[0]
+    links = {}
+    for prop, name, prefix in (("P2002", "x", "https://x.com/"), ("P6634", "linkedin", "https://www.linkedin.com/in/"), ("P856", "web", "")):
+        v = _claim(e, prop)
+        if isinstance(v, str) and (prefix + v).startswith("https://"):
+            links[name] = prefix + v
+    out = {"qid": e["id"], "image": "", "image_credit": "", "links": links}
+    img = _claim(e, "P18")
+    if img:
+        info = fetch("https://commons.wikimedia.org/w/api.php?" + urllib.parse.urlencode(
+            {"format": "json", "action": "query", "titles": "File:" + img, "prop": "imageinfo", "iiprop": "url|extmetadata", "iiurlwidth": 300}))
+        for page in ((info.get("query") or {}).get("pages") or {}).values():
+            ii = (page.get("imageinfo") or [{}])[0]
+            meta = ii.get("extmetadata") or {}
+            artist = html.unescape(re.sub(r"<[^>]+>", "", (meta.get("Artist") or {}).get("value") or "")).strip()
+            lic = (meta.get("LicenseShortName") or {}).get("value") or ""
+            if ii.get("thumburl") and artist and lic:
+                out["image"], out["image_credit"] = ii["thumburl"], artist + ", " + lic
+    return out

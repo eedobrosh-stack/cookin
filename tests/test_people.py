@@ -35,3 +35,80 @@ class Priority(unittest.TestCase):
         self.assertLess(va._http_rank("article"), va._http_rank("reels"))
         self.assertLess(va._http_rank("reels"), va._http_rank("people-quotes"))
         self.assertLess(va._http_rank(None), va._http_rank("people"))
+
+
+def ep(show, *people, vid=None):
+    ep.n = getattr(ep, "n", 0) + 1
+    v = vid or f"vid{ep.n:04d}"
+    return (v, {"slug": "s-" + v, "show": show, "date": "2026-12-01", "title": "T " + v,
+                "mentions": pp.parse_mentions({"people": [{"en": n, "role": r, "sure": True} for n, r in people]})})
+
+
+def build(*eps, wd=None, counts=None, visible=None):
+    episodes = dict(eps)
+    return pp.build_people(episodes, set(episodes) if visible is None else visible, wd or {}, counts or {})
+
+
+class Identity(unittest.TestCase):
+    def test_same_name_unrelated_shows_is_two_pages(self):
+        out = build(ep("A", ("Dana Cohen", "guest")), ep("B", ("Dana Cohen", "guest")))
+        self.assertEqual(sorted(out), ["dana-cohen", "dana-cohen-2"])
+
+    def test_same_show_is_one_page_with_both_episodes_and_links_to_cohosts(self):
+        out = build(ep("A", ("Dana Cohen", "creator"), ("Avi Levi", "creator")), ep("A", ("Dana Cohen", "creator")))
+        self.assertEqual(len(out["dana-cohen"]["apps"]), 2)
+        self.assertEqual(out["dana-cohen"]["with"], {"avi-levi": 1})
+
+    def test_wikidata_match_merges_across_shows(self):
+        out = build(ep("A", ("Dana Cohen", "guest")), ep("B", ("Dana Cohen", "guest")), wd={"dana cohen": {"qid": "Q1"}})
+        self.assertEqual(len(out), 1)
+
+    def test_single_word_name_has_no_page(self):
+        self.assertEqual(build(ep("A", ("Dana", "guest"))), {})
+
+    def test_show_or_organisation_is_not_a_person(self):
+        self.assertEqual(build(ep("SER Podcast", ("SER Podcast", "creator"))), {})
+        self.assertEqual(build(ep("A", ("Institute for Government", "guest"))), {})
+
+    def test_unsure_mention_is_ignored(self):
+        v, e = ep("A", ("Dana Cohen", "guest"))
+        e["mentions"][0]["sure"] = False
+        self.assertEqual(build((v, e)), {})
+
+    def test_mentioned_only_needs_wikidata_and_three_episodes(self):
+        e = ep("A", ("Elon Musk", "mentioned"))
+        self.assertEqual(build(e, wd={"elon musk": {"qid": "Q2"}}, counts={"elon musk": 2}), {})
+        self.assertEqual(build(e, counts={"elon musk": 9}), {})
+        self.assertEqual(len(build(e, wd={"elon musk": {"qid": "Q2"}}, counts={"elon musk": 3})), 1)
+
+    def test_invisible_episode_is_left_out(self):
+        self.assertEqual(build(ep("A", ("Dana Cohen", "guest")), visible=set()), {})
+
+
+def fake_wikidata(*entities):
+    def fetch(url):
+        if "wbsearchentities" in url:
+            return {"search": [{"id": e["id"]} for e in entities]}
+        if "wbgetentities" in url:
+            return {"entities": {e["id"]: e for e in entities}}
+        return {"query": {"pages": {"1": {"imageinfo": [{"thumburl": "https://upload.wikimedia.org/x.jpg",
+                "extmetadata": {"Artist": {"value": "<a>Jo</a>"}, "LicenseShortName": {"value": "CC BY 4.0"}}}]}}}}
+    return fetch
+
+
+def human(qid, label, **claims):
+    c = {"P31": [{"mainsnak": {"datavalue": {"value": {"id": "Q5"}}}}]}
+    for k, v in claims.items():
+        c[k] = [{"mainsnak": {"datavalue": {"value": v}}}]
+    return {"id": qid, "labels": {"en": {"value": label}}, "aliases": {}, "claims": c}
+
+
+class Wikidata(unittest.TestCase):
+    def test_needs_exactly_one_human_with_that_name(self):
+        two = fake_wikidata(human("Q1", "Dana Cohen"), human("Q2", "Dana Cohen"))
+        self.assertIsNone(pp.wikidata_match("Dana Cohen", fetch=two))
+        self.assertIsNone(pp.wikidata_match("Dana Cohen", fetch=fake_wikidata(human("Q1", "Dana Levi"))))
+
+    def test_licensed_image_and_links(self):
+        m = pp.wikidata_match("Dana Cohen", fetch=fake_wikidata(human("Q1", "Dana Cohen", P18="x.jpg", P2002="danac")))
+        self.assertEqual((m["qid"], m["image"], m["image_credit"], m["links"]), ("Q1", "https://upload.wikimedia.org/x.jpg", "Jo, CC BY 4.0", {"x": "https://x.com/danac"}))
