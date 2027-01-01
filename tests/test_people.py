@@ -27,9 +27,10 @@ class Mentions(unittest.TestCase):
 
 
 class Priority(unittest.TestCase):
-    def test_people_work_takes_turns_with_translation_behind_articles(self):
+    def test_names_queue_with_article_writing_and_quotes_behind_it(self):
         import vidsum_articles as va
-        self.assertLess(va._http_rank("article"), va._http_rank("people"))
+        self.assertEqual(va._http_rank("people"), va._http_rank("article"))
+        self.assertLess(va._http_rank("article"), va._http_rank("people-quotes"))
         self.assertEqual(va._http_rank("people-quotes"), va._http_rank("reels"))
 
 
