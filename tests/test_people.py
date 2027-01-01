@@ -145,3 +145,58 @@ class Quotes(unittest.TestCase):
     def test_description_link_must_match_the_name(self):
         d = "Follow https://x.com/danacohen and https://x.com/some_sponsor and https://www.linkedin.com/in/dana-cohen-12/."
         self.assertEqual(pp.links_from_description(d, "Dana Cohen"), {"x": "https://x.com/danacohen", "linkedin": "https://www.linkedin.com/in/dana-cohen-12"})
+
+
+def feed(lang, shows=12, eps=15):
+    return [{"slug": f"{lang}-{s}-{e}", "vid": f"{lang}{s:02d}{e:02d}", "source_id": f"{lang}{s}", "channel": f"{lang}{s}", "lang": lang,
+             "released": f"2026-12-{e + 1:02d} 10:00:00"} for s in range(shows) for e in range(eps)]
+
+
+class Pilot(unittest.TestCase):
+    def test_pick_takes_repeat_shows_in_both_languages_with_transcripts(self):
+        items = feed("he") + feed("en")
+        skip = {"he0014"}
+        slugs = pp.pick_pilot(items, has_transcript=lambda v: v not in skip)
+        self.assertEqual(len(slugs), 200)
+        self.assertEqual(sum(s.startswith("he-") for s in slugs), 100)
+        self.assertEqual(len({s.rsplit("-", 1)[0] for s in slugs}), 20)
+        self.assertNotIn("he-0-14", slugs)
+
+    def test_report_yield_counts_only_creator_and_guest_pages(self):
+        v, e = ep("A", ("Dana Cohen", "guest"), ("Avi Levi", "guest"), ("Elon Musk", "mentioned"), vid="r1")
+        store = dict(pp.empty_store(), episodes={v: e}, quotes={v: [{"key": "dana cohen", "text": "q", "ts": "0:01", "he": ""}]},
+                     wikidata={"elon musk": {"qid": "Q2"}}, counts={"elon musk": 3})
+        r = pp.report(store)
+        self.assertEqual((r["pages"], r["creator_guest"], r["with_quote_or_reel"], r["yield_pct"]), (3, 2, 1, 50))
+
+    def test_one_failing_episode_does_not_stop_the_run(self):
+        import json
+        import os
+        from unittest import mock
+        import vidsum_articles as va
+        items = feed("en", shows=1, eps=2)
+        for d in (va.ART_DIR, va.TR_DIR):
+            os.makedirs(d, exist_ok=True)
+        for i in items:
+            with open(os.path.join(va.ART_DIR, i["slug"] + ".json"), "w") as f:
+                json.dump({"vid": i["vid"], "title": "T", "channel": "Show", "gems": [{"r": "host", "cs": 5, "ce": 40, "t": "כ", "te": "k"}]}, f)
+            with open(os.path.join(va.TR_DIR, i["vid"] + ".json"), "w") as f:
+                json.dump({"transcript": "[0:00] hello", "description": ""}, f)
+        calls = []
+
+        def mentions(article, description="", feed_author=""):
+            calls.append(1)
+            if len(calls) == 1:
+                raise RuntimeError("luna 500")
+            return pp.parse_mentions({"people": [{"en": "Dana Cohen", "role": "creator", "sure": True}]})
+
+        with mock.patch.object(va, "public_items", lambda: items), mock.patch.object(va, "_article_index", lambda: []), \
+                mock.patch.object(pp, "extract_mentions", mentions), mock.patch.object(pp, "extract_quotes", lambda *a: []), \
+                mock.patch.object(pp, "wikidata_match", lambda n: None):
+            pp.run_pilot()
+            store = pp.load_store()
+            rep = pp.report(store)
+            self.assertEqual((rep["done"], rep["errors"]), (1, 1))
+            self.assertEqual([r["key"] for rs in store["reels"].values() for r in rs], ["dana cohen"])
+            pp.run_pilot()                      # a rerun retries only the failed one
+            self.assertEqual((pp.report(pp.load_store())["done"], len(calls)), (2, 3))

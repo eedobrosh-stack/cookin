@@ -4,7 +4,10 @@ Design: docs/superpowers/specs/2027-01-01-creators-profiles-design.md
 """
 import html
 import json
+import os
 import re
+import threading
+import time
 import urllib.parse
 import urllib.request
 
@@ -12,6 +15,8 @@ import pawed_index
 import vidsum_articles as va
 
 ROLES = ("creator", "guest", "mentioned")
+STORE_PATH = os.path.join(va.multiuser.DATA_DIR, "vidsum_people.json")
+_RUNNING = threading.Lock()
 
 
 def _s(x, n=300):
@@ -113,7 +118,7 @@ def build_people(episodes, visible, wikidata, archive_counts):
                  "line_en": shown_line(m, "en"), "line_he": shown_line(m, "he")} for v, e, m in items]
         apps.sort(key=lambda a: a["date"], reverse=True)
         people[slug] = {"slug": slug, "key": k, "en": en, "he": he, "qid": qid, "image": wd.get("image") or "", "image_credit": wd.get("image_credit") or "",
-                        "links": dict(wd.get("links") or {}), "apps": apps, "with": {}}
+                        "links": {**{k2: v2 for _, _, m in items for k2, v2 in (m.get("links") or {}).items()}, **(wd.get("links") or {})}, "apps": apps, "with": {}}
         for a in apps:
             by_vid.setdefault(a["vid"], []).append(slug)
     for slugs in by_vid.values():
@@ -264,3 +269,144 @@ def links_from_description(description, name_en):
             else:
                 out.setdefault("x", "https://x.com/" + handle)
     return out
+
+
+# ------------------------------------------------------------------ pilot ---
+def empty_store():
+    return {"episodes": {}, "quotes": {}, "reels": {}, "wikidata": {}, "counts": {}, "errors": {}, "run": {}}
+
+
+def load_store():
+    try:
+        with open(STORE_PATH, encoding="utf-8") as f:
+            return dict(empty_store(), **json.load(f))
+    except (OSError, ValueError):
+        return empty_store()
+
+
+def _save_store(store):
+    tmp = STORE_PATH + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(store, f, ensure_ascii=False)
+    os.replace(tmp, STORE_PATH)
+
+
+def pick_pilot(items, has_transcript, per_show=10, shows_per_lang=10):
+    """The newest transcribed episodes of the shows that have the most of them, so people recur, in Hebrew and English."""
+    slugs = []
+    for lang in ("he", "en"):
+        shows = {}
+        for i in sorted(items, key=lambda i: i.get("released") or "", reverse=True):
+            if i.get("lang") == lang and i.get("vid") and has_transcript(i["vid"]):
+                shows.setdefault(i.get("source_id") or i.get("channel"), []).append(i)
+        best = sorted(shows.values(), key=lambda x: (min(len(x), per_show), x[0].get("released") or ""), reverse=True)[:shows_per_lang]
+        slugs += [i["slug"] for show in best for i in show[:per_show]]
+    return slugs
+
+
+def _read(directory, name):
+    with open(os.path.join(directory, name + ".json"), encoding="utf-8") as f:
+        return json.load(f)
+
+
+def _archive_counts():
+    """How many articles name each person, from the entities the index already stores."""
+    counts = {}
+    for a in va._article_index():
+        for k in {_key(p) for p in (a.get("ent") or {}).get("people") or []}:
+            counts[k] = counts.get(k, 0) + 1
+    return counts
+
+
+def _one_episode(store, item, counts):
+    vid = item["vid"]
+    article, tr = _read(va.ART_DIR, item["slug"]), _read(va.TR_DIR, vid)
+    description = tr.get("description") or ""
+    mentions = extract_mentions(dict(article, vid=vid), description)
+    quotes = extract_quotes(vid, tr.get("transcript") or "", mentions)
+    reels = []
+    for g in article.get("gems") or []:
+        who = reel_owner(mentions, g.get("r"))
+        if who:
+            reels.append({"key": who, "start": int(g.get("cs") or 0), "title_he": g.get("t") or "", "title_en": g.get("te") or g.get("t") or ""})
+    for m in mentions:
+        k = _key(m)
+        if counts.get(k):
+            store["counts"][k] = counts[k]
+        if " " in k and k not in store["wikidata"] and (m["role"] != "mentioned" or counts.get(k, 0) >= 3):
+            try:
+                store["wikidata"][k] = wikidata_match(m.get("en") or m.get("he")) or {}
+            except (OSError, ValueError) as e:
+                va.log(f"people wikidata {k}: {str(e)[:80]}")
+    for m in mentions:
+        if m["role"] != "mentioned":
+            m["links"] = links_from_description(description, m.get("en"))
+    store["quotes"][vid], store["reels"][vid] = quotes, reels
+    store["episodes"][vid] = {"slug": item["slug"], "show": item.get("channel") or article.get("channel") or "", "date": (item.get("released") or "")[:10],
+                              "title": article.get("title") or "", "title_en": (article.get("en") or {}).get("title") or "", "lang": item.get("lang") or "",
+                              "kind": item.get("kind") or "yt", "topics": item.get("topics") or [], "mentions": mentions}
+
+
+def run_pilot(limit=200):
+    if not _RUNNING.acquire(blocking=False):
+        return
+    try:
+        items = {i["slug"]: i for i in va.public_items()}
+        store = load_store()
+        slugs = store["run"].get("slugs") or pick_pilot(list(items.values()), lambda v: os.path.exists(os.path.join(va.TR_DIR, v + ".json")))[:limit]
+        store["run"] = dict(store["run"], slugs=slugs, started=store["run"].get("started") or time.time(), finished=None)
+        counts = _archive_counts()
+        for slug in slugs:
+            item = items.get(slug)
+            if not item or item["vid"] in store["episodes"]:
+                continue
+            try:
+                _one_episode(store, item, counts)
+                store["errors"].pop(item["vid"], None)
+            except Exception as e:
+                store["errors"][item["vid"]] = str(e)[:200]
+                va.log(f"people pilot {slug}: {str(e)[:160]}")
+            _save_store(store)
+        store["run"]["finished"] = time.time()
+        _save_store(store)
+    finally:
+        _RUNNING.release()
+
+
+def pages(store, visible=None):
+    return build_people(store["episodes"], set(store["episodes"]) if visible is None else visible, store["wikidata"], store["counts"])
+
+
+def person_media(p, store):
+    """(quotes, reels) of one person, from the episodes on their page."""
+    quotes, reels = [], []
+    for a in p["apps"]:
+        e = store["episodes"].get(a["vid"]) or {}
+        extra = {"vid": a["vid"], "slug": a["slug"], "show": a["show"], "kind": e.get("kind") or "yt"}
+        quotes += [dict(q, **extra) for q in store["quotes"].get(a["vid"]) or [] if q["key"] == p["key"]]
+        reels += [dict(r, **extra) for r in store["reels"].get(a["vid"]) or [] if r["key"] == p["key"]]
+    return quotes, reels
+
+
+def _tokens():
+    tin = tout = 0
+    try:
+        with open(va.TOK_PATH, encoding="utf-8") as f:
+            for line in f:
+                if '"people' in line:
+                    r = json.loads(line)
+                    if str(r.get("task")).startswith("people"):
+                        tin, tout = tin + r.get("in", 0), tout + r.get("out", 0)
+    except (OSError, ValueError):
+        pass
+    return tin, tout
+
+
+def report(store):
+    people = pages(store)
+    on_air = [p for p in people.values() if any(a["role"] != "mentioned" for a in p["apps"])]
+    rich = sum(1 for p in on_air if any(person_media(p, store)))
+    run, (tin, tout) = store.get("run") or {}, _tokens()
+    return {"episodes": len(run.get("slugs") or []), "done": len(store["episodes"]), "errors": len(store["errors"]), "pages": len(people),
+            "creator_guest": len(on_air), "with_quote_or_reel": rich, "yield_pct": round(100 * rich / len(on_air)) if on_air else 0,
+            "tokens_in": tin, "tokens_out": tout, "seconds": int((run.get("finished") or time.time()) - run["started"]) if run.get("started") else 0}
