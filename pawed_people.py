@@ -38,7 +38,7 @@ def _prompt(article, description, feed_author):
            "episode_description": (description or "")[:3000], "article": _body(article), "article_english": _body(en) if en else ""}
     return ("List the real PERSONS who appear in or are named in this podcast episode (given as a written article of it).\n"
             "For each: kind = \"person\" for a real human, \"other\" for a show, company, organisation or place; en = full name in usual English spelling; he = the name in Hebrew, empty if unknown; role = \"creator\" (a regular host or owner of the show), "
-            "\"guest\" (interviewed or a main speaker, not a regular) or \"mentioned\"; sure = true only when the text makes the identity and role clear; "
+            "\"guest\" (interviewed or a main speaker, not a regular) or \"mentioned\" (everyone else, including a regular host who is absent from this episode); sure = true only when the text makes the identity and role clear; "
             "line_en / line_he = one sentence on what this person said (creator, guest) or what was said about them (mentioned); "
             "context_en / context_he = a short neutral noun phrase for the topic they came up in (for example \"the election\"); "
             "sensitive = true if that sentence involves any accusation, insult, rumour or allegation, whether made by them or about them, otherwise false.\n"
@@ -62,18 +62,15 @@ def parse_mentions(res):
 
 
 def shown_line(m, lang):
-    """A person's sentence is shown as written only when it is clean; one carrying an accusation (theirs or about them) becomes a neutral one.
-    A mentioned person's sentence must be positively cleared."""
-    mentioned = m.get("role") == "mentioned"
-    if m.get("sensitive") is False or (not mentioned and "sensitive" not in m):
+    """A mentioned person's page only says they came up: even a topic phrase can repeat an allegation or a jibe.
+    A creator's or guest's sentence is shown as written unless it carries an accusation (theirs or about them)."""
+    if m.get("role") == "mentioned":
+        return "הוזכר בפרק" if lang == "he" else "Mentioned in this episode"
+    if m.get("sensitive") is False or "sensitive" not in m:
         return m.get("line_" + lang) or ""
     ctx = m.get("context_" + lang) or ""
     if lang == "he":
-        if mentioned:
-            return "נידון בהקשר של " + ctx if ctx else "הוזכר בפרק"
         return "דיבר/ה על " + ctx if ctx else "השתתף/ה בפרק"
-    if mentioned:
-        return "Discussed in the context of " + ctx if ctx else "Mentioned in this episode"
     return "Talked about " + ctx if ctx else "Took part in this episode"
 
 
@@ -119,44 +116,63 @@ def _corroborated(mention, match):
     return any(_same_link(u, v) for u in (mention.get("links") or {}).values() for v in (match.get("links") or {}).values())
 
 
+def _he_name(m):
+    """The Hebrew full name, comparable: transliterations vary in English far more than the Hebrew spelling does."""
+    name = _NIQQUD.sub("", m.get("he") or "")
+    return " ".join(re.sub(r"[.'\"\u05f3\u05f4]", "", name).split()) if _full_name(name) else ""
+
+
 def build_people(episodes, visible, wikidata, archive_counts):
-    """{page slug: Person}. Same name merges only within one show, unless a Wikidata ID applies: to mentions, or to people on air whose link confirms it."""
+    """{page slug: Person}. A Wikidata ID (for mentions, or people on air whose link confirms it) merges across shows;
+    otherwise spellings of one name, or of one Hebrew name, merge only within one show."""
     shows = {pawed_index._key(e.get("show")) for e in episodes.values()}
-    groups = {}
+    kept = []
     for vid, e in sorted(episodes.items()):
         if vid not in visible:
             continue
-        seen = set()
         for m in e.get("mentions") or []:
             k = _key(m)
             name = m.get("en") or m.get("he")
-            if not k or k in seen or not m.get("sure") or _NOT_A_PERSON.search(name) or name.lower().startswith("the ") \
+            if not k or not m.get("sure") or _NOT_A_PERSON.search(name) or name.lower().startswith("the ") \
                     or (k in shows and m.get("kind") != "person"):
                 continue
-            seen.add(k)
-            match = wikidata.get(k) or {}
-            qid = match.get("qid") if m["role"] == "mentioned" or _corroborated(m, match) else None
-            g = groups.setdefault((k, qid or "show:" + pawed_index._key(e.get("show"))), {"key": k, "qid": qid, "items": []})
-            g["items"].append((vid, e, m))
+            kept.append((vid, e, m, k, pawed_index._key(e.get("show"))))
+    hebrew = {}
+    for _, _, m, k, show in kept:
+        if _he_name(m):
+            hebrew.setdefault((show, k), _he_name(m))
+    groups = {}
+    for vid, e, m, k, show in kept:
+        match = wikidata.get(k) or {}
+        qid = match.get("qid") if m["role"] == "mentioned" or _corroborated(m, match) else None
+        gid = ("qid", qid) if qid else ("show", show, hebrew.get((show, k)) or k)
+        g = groups.setdefault(gid, {"qid": qid, "items": {}})
+        old = g["items"].get(vid)
+        if not old or ROLES.index(m["role"]) < ROLES.index(old[2]["role"]):       # one appearance per episode, the strongest role
+            g["items"][vid] = (vid, e, m, k)
     people, by_vid = {}, {}
-    for _, g in sorted(groups.items(), key=lambda kv: (kv[0][0], min(v for v, _, _ in kv[1]["items"]))):
-        k, qid, items = g["key"], g["qid"], g["items"]
+    for g in sorted(groups.values(), key=lambda g: (min(i[3] for i in g["items"].values()), min(g["items"]))):
+        qid, items = g["qid"], list(g["items"].values())
+        keys = sorted({i[3] for i in items})
+        k = max(keys, key=lambda x: sum(i[3] == x for i in items))
+        on_air = any(i[2]["role"] != "mentioned" for i in items)
         if not qid and not _full_name(items[0][2].get("en") or items[0][2].get("he")):
             continue
-        if all(m["role"] == "mentioned" for _, _, m in items) and not (qid and archive_counts.get(k, 0) >= 3):
+        if not on_air and not (qid and max(archive_counts.get(x, 0) for x in keys) >= 3):
             continue
-        en = next((m["en"] for _, _, m in items if m["en"]), "")
-        he = next((m["he"] for _, _, m in items if m["he"]), "")
+        en = next((i[2]["en"] for i in items if i[3] == k and i[2]["en"]), "")
+        he = next((i[2]["he"] for i in items if i[2]["he"]), "")
         base = slug = va.slugify(en or he)
         n = 2
         while slug in people:
             slug, n = "%s-%d" % (base, n), n + 1
         wd = (wikidata.get(k) or {}) if qid else {}
         apps = [{"vid": v, "slug": e.get("slug"), "show": e.get("show"), "date": e.get("date") or "", "title": e.get("title") or "", "title_en": e.get("title_en") or "", "topics": e.get("topics") or [], "role": m["role"],
-                 "line_en": shown_line(m, "en"), "line_he": shown_line(m, "he")} for v, e, m in items]
+                 "line_en": shown_line(m, "en"), "line_he": shown_line(m, "he")} for v, e, m, _ in items]
         apps.sort(key=lambda a: a["date"], reverse=True)
-        people[slug] = {"slug": slug, "key": k, "en": en, "he": he, "qid": qid, "image": wd.get("image") or "", "image_credit": wd.get("image_credit") or "",
-                        "links": {**{k2: v2 for _, _, m in items for k2, v2 in (m.get("links") or {}).items()}, **(wd.get("links") or {})}, "apps": apps, "with": {}}
+        photo = wd if on_air else {}          # a name match can be a namesake: no face on someone who was only talked about
+        people[slug] = {"slug": slug, "key": k, "keys": keys, "en": en, "he": he, "qid": qid, "image": photo.get("image") or "", "image_credit": photo.get("image_credit") or "",
+                        "links": {**{k2: v2 for i in items for k2, v2 in (i[2].get("links") or {}).items()}, **(wd.get("links") or {})}, "apps": apps, "with": {}}
         for a in apps:
             by_vid.setdefault(a["vid"], []).append(slug)
     for slugs in by_vid.values():
@@ -460,8 +476,8 @@ def person_media(p, store):
     for a in p["apps"]:
         e = store["episodes"].get(a["vid"]) or {}
         extra = {"vid": a["vid"], "slug": a["slug"], "show": a["show"], "kind": e.get("kind") or "yt"}
-        quotes += [dict(q, **extra) for q in store["quotes"].get(a["vid"]) or [] if q["key"] == p["key"]]
-        reels += [dict(r, **extra) for r in store["reels"].get(a["vid"]) or [] if r["key"] == p["key"]]
+        quotes += [dict(q, **extra) for q in store["quotes"].get(a["vid"]) or [] if q["key"] in p["keys"]]
+        reels += [dict(r, **extra) for r in store["reels"].get(a["vid"]) or [] if r["key"] in p["keys"]]
     return quotes, reels
 
 

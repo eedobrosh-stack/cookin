@@ -13,12 +13,10 @@ class Mentions(unittest.TestCase):
         for res in (None, [], {}, {"people": "x"}):
             self.assertEqual(pp.parse_mentions(res), [])
 
-    def test_mentioned_line_is_neutral_unless_cleared(self):
-        m = {"role": "mentioned", "line_en": "Accused of fraud", "context_en": "the election"}
-        self.assertEqual(pp.shown_line(dict(m, sensitive=True), "en"), "Discussed in the context of the election")
-        self.assertEqual(pp.shown_line(m, "en"), "Discussed in the context of the election")
-        self.assertEqual(pp.shown_line(dict(m, sensitive=False, line_en="Announced a new chip"), "en"), "Announced a new chip")
-        self.assertEqual(pp.shown_line({"role": "mentioned", "context_he": ""}, "he"), "הוזכר בפרק")
+    def test_mentioned_line_never_repeats_what_was_said(self):
+        m = {"role": "mentioned", "line_en": "Accused of fraud", "context_en": "the election", "sensitive": False}
+        self.assertEqual(pp.shown_line(m, "en"), "Mentioned in this episode")
+        self.assertEqual(pp.shown_line(m, "he"), "הוזכר בפרק")
 
     def test_prompt_carries_the_whole_article(self):
         a = {"title": "T", "channel": "Show", "blocks": [{"text": "x" * 9000}, {"text": "THE-END"}]}

@@ -10,10 +10,10 @@ _TOPIC_EN = dict(zip(va.TOPICS, ["Politics", "Technology", "Economy", "Sport", "
 _T = {
     "en": {"creator": "Creator", "guest": "Guest", "mentioned": "Mentioned", "all": "All", "moments": "Best moments", "words": "In their words",
            "about": "Talks about", "apps": "Appearances", "with": "Appears with", "play": "play at", "share": "Share", "claim": "Claim or fix this page",
-           "auto": "Automatic summary", "mostly": "Talks mostly about", "eps": "episodes", "photo": "Photo"},
+           "auto": "Automatic summary", "mostly": "Talks mostly about", "comes": "Comes up in", "eps": "episodes", "photo": "Photo"},
     "he": {"creator": "יוצר/ת", "guest": "אורח/ת", "mentioned": "אזכור", "all": "הכול", "moments": "רגעים נבחרים", "words": "במילים שלהם",
            "about": "מדברים על", "apps": "הופעות", "with": "מופיעים יחד עם", "play": "נגנו מ", "share": "שיתוף", "claim": "זה העמוד שלכם? תקנו או בקשו הסרה",
-           "auto": "תקציר אוטומטי", "mostly": "בעיקר על", "eps": "פרקים", "photo": "צילום"},
+           "auto": "תקציר אוטומטי", "mostly": "בעיקר על", "comes": "עולה בנושאים", "eps": "פרקים", "photo": "צילום"},
 }
 _EXTRA = """body.ltr{direction:ltr;text-align:left}
 .head{display:flex;gap:18px;flex-wrap:wrap;align-items:center}.face{width:84px;height:84px;border-radius:50%;object-fit:cover;background:var(--chip);color:var(--chiptext);display:flex;align-items:center;justify-content:center;font-size:1.5rem;font-weight:700}
@@ -55,8 +55,9 @@ def render_person(p, quotes, reels, lang):
         for x in a.get("topics") or []:
             topics[x] = topics.get(x, 0) + 1
     topics = [x if lang == "he" else _TOPIC_EN.get(x, x) for x in sorted(topics, key=lambda x: -topics[x])[:5]]
+    talks = any(r != "mentioned" for r in roles)
     shows = list(dict.fromkeys(a["show"] for a in p["apps"] if a["role"] == "creator"))
-    bio = " · ".join(x for x in ((t["creator"] + ": " + ", ".join(shows)) if shows else "", (t["mostly"] + " " + ", ".join(topics[:2])) if topics else "") if x)
+    bio = " · ".join(x for x in ((t["creator"] + ": " + ", ".join(shows)) if shows else "", (t["mostly" if talks else "comes"] + " " + ", ".join(topics[:2])) if topics else "") if x)
     if p.get("image", "").startswith("https://upload.wikimedia.org/"):
         face = '<img class="face" src="%s" alt="%s">' % (_e(p["image"]), _e(name))
         credit = '<p class="muted">%s: %s, Wikimedia Commons</p>' % (t["photo"], _e(p.get("image_credit") or ""))
@@ -75,7 +76,7 @@ def render_person(p, quotes, reels, lang):
         '<div class="card"><p dir="auto">“%s”</p>%s<p class="muted">%s · <a href="%s">▶ %s %s</a></p></div>'
         % (_e(q["text"]), '<p class="muted" dir="rtl">%s</p>' % _e(q["he"]) if q.get("he") else "", _e(q["show"]),
            _e(_play(q, pp.seconds(q["ts"]) or 0)), t["play"], _e(q["ts"])) for q in quotes)))
-    out.append(_section(t["about"], "".join('<span class="chip">%s</span> ' % _e(x) for x in topics)))
+    out.append(_section(t["about" if talks else "comes"], "".join('<span class="chip">%s</span> ' % _e(x) for x in topics)))
     chips = '<p><button class="chip" data-f="all" aria-pressed="true">%s %d</button> %s</p>' % (t["all"], len(roles), " ".join(
         '<button class="chip" data-f="%s" aria-pressed="false">%s %d</button>' % (r, t[r], roles.count(r)) for r in pp.ROLES if r in roles))
     out.append(_section(t["apps"], chips + "".join(
