@@ -27,11 +27,10 @@ class Mentions(unittest.TestCase):
 
 
 class Priority(unittest.TestCase):
-    def test_people_work_waits_behind_articles_and_translation(self):
+    def test_people_work_takes_turns_with_translation_behind_articles(self):
         import vidsum_articles as va
-        self.assertLess(va._http_rank("article"), va._http_rank("reels"))
-        self.assertLess(va._http_rank("reels"), va._http_rank("people-quotes"))
-        self.assertLess(va._http_rank(None), va._http_rank("people"))
+        self.assertLess(va._http_rank("article"), va._http_rank("people"))
+        self.assertEqual(va._http_rank("people-quotes"), va._http_rank("reels"))
 
 
 def ep(show, *people, vid=None):
@@ -182,7 +181,10 @@ class Pilot(unittest.TestCase):
                 json.dump({"transcript": "[0:00] hello", "description": ""}, f)
         calls = []
 
+        picked = []
+
         def mentions(article, description="", feed_author=""):
+            picked.append(len(pp.load_store()["run"].get("slugs") or []))
             calls.append(1)
             if len(calls) == 1:
                 raise RuntimeError("luna 500")
@@ -195,6 +197,7 @@ class Pilot(unittest.TestCase):
             store = pp.load_store()
             rep = pp.report(store)
             self.assertEqual((rep["done"], rep["errors"]), (1, 1))
+            self.assertEqual(picked[0], 2)      # the picked list is saved before the first model call
             self.assertEqual([r["key"] for rs in store["reels"].values() for r in rs], ["dana cohen"])
             pp.run_pilot()                      # a rerun retries only the failed one
             self.assertEqual((pp.report(pp.load_store())["done"], len(calls)), (2, 3))

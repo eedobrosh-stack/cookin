@@ -606,8 +606,8 @@ LUNA_HTTP = _WriteGate(int(os.environ.get("LUNA_HTTP", "4")))      # every LunaR
 
 
 def _http_rank(task):
-    """Article writing first, creator-page work last, everything else between."""
-    return 0 if task == "article" else 2 if (task or "").startswith("people") else 1
+    """Article writing first; everything else, creator pages included, takes turns. (Ranked last, the pilot never got a slot.)"""
+    return 0 if task == "article" else 1
 
 
 def _luna(prompt, max_tokens=24000):

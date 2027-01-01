@@ -70,9 +70,18 @@ def shown_line(m, lang):
     return "Discussed in the context of " + ctx if ctx else "Mentioned in this episode"
 
 
+def _ask(task, vid, prompt, max_tokens):
+    """One model call, logged on both sides so a stalled pilot shows where it stands."""
+    began = time.time()
+    va.log(f"{task} {vid}: asking the model")
+    with va.tok_ctx(task, vid):
+        res = va._luna(prompt, max_tokens=max_tokens)[0]
+    va.log(f"{task} {vid}: answered in {int(time.time() - began)}s")
+    return res
+
+
 def extract_mentions(article, description="", feed_author=""):
-    with va.tok_ctx("people", article.get("vid")):
-        res = va._luna(_prompt(article, description, feed_author), max_tokens=12000)[0]
+    res = _ask("people", article.get("vid"), _prompt(article, description, feed_author), 12000)
     return parse_mentions(res)
 
 
@@ -266,8 +275,7 @@ def extract_quotes(vid, transcript, mentions, part=100000):
     names, speakers = [m.get("en") or m.get("he") for m in on_air], {_key(m) for m in on_air}
     found = []
     for i in range(0, len(transcript), part):
-        with va.tok_ctx("people-quotes", vid):
-            res = va._luna(_quote_prompt(transcript[i:i + part], names), max_tokens=16000)[0]
+        res = _ask("people-quotes", vid, _quote_prompt(transcript[i:i + part], names), 16000)
         found += (res.get("quotes") or []) if isinstance(res, dict) else []
     return parse_quotes({"quotes": found}, transcript, speakers)
 
@@ -390,6 +398,8 @@ def run_pilot(limit=200):
         items = {i["slug"]: i for i in va.public_items()}
         slugs = store["run"].get("slugs") or pick_pilot(list(items.values()), lambda v: os.path.exists(os.path.join(va.TR_DIR, v + ".json")))[:limit]
         store["run"]["slugs"] = slugs
+        _save_store(store)
+        va.log(f"people pilot: {len(slugs)} episodes picked")
         counts = archive_counts({i.get("vid") for i in items.values()})
         for slug in slugs:
             item = items.get(slug)
