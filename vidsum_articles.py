@@ -3384,6 +3384,8 @@ def start_background():
     pawed_index.start()
     import pawed_people_backfill
     pawed_people_backfill.start()
+    import pawed_show_profiles
+    pawed_show_profiles.start()
     threading.Thread(target=_idx_warm_loop, daemon=True).start()
 
 
@@ -5608,15 +5610,22 @@ def _people_get(handler, path, qs):
     import pawed_people
     import pawed_people_backfill
     import pawed_people_page
+    import pawed_show_profiles
     user, status, body = current_user(handler), 404, "Not found"
     if user and user.get("admin"):
         built, store = pawed_people_backfill.cached(), pawed_people.load_store()
         lang = "he" if (qs.get("lang") or ["he"])[0] == "he" else "en"
+        shows, chans = pawed_show_profiles.load(), {c["id"]: c for c in _load_ch()["channels"]}
+        def face(p, cards):
+            sources = [(cards.get(a["vid"]) or {}).get("source_id") for a in p["apps"] if a["role"] == "creator"]
+            return pawed_show_profiles.for_person(p, sources, chans, shows, wd)
+        wd = dict((built or {}).get("store", {}).get("wikidata") or {}, **pawed_people_backfill.load_wd())
         if path.startswith("/vidsum/people"):
+            cards = {i.get("vid"): i for i in public_items()}
             status, body = 200, pawed_people_page.render_list(
                 built["people"] if built else {}, q=(qs.get("q") or [""])[0].strip(),
                 backfill=built["stats"] if built else {"pages": "building, ready a few minutes after a restart"},
-                cards={i.get("vid"): i for i in public_items()})
+                cards=cards, faces={s: face(p, cards) for s, p in (built["people"] if built else {}).items() if any(a["role"] == "creator" for a in p["apps"])})
         elif not built:
             status, body = 200, pawed_people_page.render_building()
         else:
@@ -5630,7 +5639,7 @@ def _people_get(handler, path, qs):
                 quotes, reels = pawed_people.person_media(p, view)
                 reels += pawed_people_backfill.reels_of(p, view)
                 on_air = any(a["role"] != "mentioned" for a in p["apps"])
-                status, body = 200, pawed_people_page.render_person(p, quotes, reels, lang, slug=slug if on_air else "", cards=cards)
+                status, body = 200, pawed_people_page.render_person(p, quotes, reels, lang, slug=slug if on_air else "", cards=cards, face=face(p, cards))
     data = body.encode("utf-8")
     handler.send_response(status)
     handler.send_header("Content-Type", "text/html; charset=utf-8")

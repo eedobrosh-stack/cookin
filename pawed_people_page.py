@@ -18,7 +18,7 @@ _T = {
 }
 _EXTRA = """body.ltr{direction:ltr;text-align:left}
 .head{display:flex;gap:18px;flex-wrap:wrap;align-items:center}.face{width:84px;height:84px;border-radius:50%;object-fit:cover;background:var(--chip);color:var(--chiptext);display:flex;align-items:center;justify-content:center;font-size:1.5rem;font-weight:700}
-.grow{flex:1;min-width:220px}.muted{color:var(--muted);font-size:.85rem;margin:4px 0}.muted a,.card a{color:var(--accent)}
+.thumb{width:32px;height:32px;border-radius:50%;object-fit:cover;vertical-align:middle}.grow{flex:1;min-width:220px}.muted{color:var(--muted);font-size:.85rem;margin:4px 0}.muted a,.card a{color:var(--accent)}
 .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px}.card{border:1px solid var(--line);border-radius:10px;padding:12px 14px;margin:0 0 10px}
 .chip{display:inline-block;border:1px solid var(--line);border-radius:20px;padding:2px 12px;margin:0 0 6px;font-size:.85rem;background:none;color:inherit;font-family:inherit}
 button.chip{cursor:pointer}button.chip[aria-pressed=true]{background:var(--chip);color:var(--chiptext)}button.chip:disabled{opacity:.5;cursor:default}
@@ -92,7 +92,7 @@ def render_building():
     return _doc("Creator pages", "<p>The pages are building. They are ready a few minutes after a restart; reload then.</p>", "en")
 
 
-def render_person(p, quotes, reels, lang, slug="", cards=None):
+def render_person(p, quotes, reels, lang, slug="", cards=None, face=None):
     t = _T[lang]
     name = p.get(lang) or p.get("en") or p.get("he")
     roles = [a["role"] for a in p["apps"]]
@@ -105,14 +105,23 @@ def render_person(p, quotes, reels, lang, slug="", cards=None):
     talks = any(r != "mentioned" for r in roles)
     shows = list(dict.fromkeys(a["show"] for a in p["apps"] if a["role"] == "creator"))
     bio = " · ".join(x for x in ((t["creator"] + ": " + ", ".join(shows)) if shows else "", (t["mostly" if talks else "comes"] + " " + ", ".join(topics[:2])) if topics else "") if x)
-    if p.get("image", "").startswith("https://upload.wikimedia.org/"):
-        face = '<img class="face" src="%s" alt="%s">' % (_e(p["image"]), _e(name))
-        credit = '<p class="muted">%s: %s, Wikimedia Commons</p>' % (t["photo"], _e(p.get("image_credit") or ""))
+    found = face or {}
+    src, by = (p["image"], p.get("image_credit")) if p.get("image", "").startswith("https://upload.wikimedia.org/") else (found.get("image", ""), found.get("credit"))
+    if src.startswith("https://"):
+        face = '<img class="face" src="%s" alt="%s">' % (_e(src), _e(name))
+        credit = ('<p class="muted">%s: %s, Wikimedia Commons</p>' % (t["photo"], _e(by)) if by else
+                  '<p class="muted">%s: %s</p>' % (_IMAGE[lang], _e(found.get("caption") or "")))
     else:
         face = '<div class="face" aria-hidden="true">%s</div>' % _e("".join(w[0] for w in name.split()[:2]))
         credit = ""
-    links = " ".join('<a href="%s" rel="noopener nofollow" target="_blank">%s</a>' % (_e(u), _e({"x": "X", "linkedin": "LinkedIn", "web": "Web"}.get(k, k)))
-                     for k, u in (p.get("links") or {}).items() if u.startswith(("https://", "http://")))
+    pairs = list(found.get("links") or [])
+    have = {u.rstrip("/").casefold() for _, u in pairs}
+    pairs += [({"x": "X", "linkedin": "LinkedIn", "web": "Web"}.get(k, k), u) for k, u in (p.get("links") or {}).items() if u.rstrip("/").casefold() not in have]
+    links = " ".join('<a href="%s" rel="noopener nofollow" target="_blank">%s</a>' % (_e(u), _e(k)) for k, u in pairs if u.startswith(("https://", "http://")))
+    if links:
+        links = '<p class="muted">%s</p>' % links.replace("</a> <a", "</a> · <a")
+    if found.get("email"):                                       # these pages are admin only
+        links += '<p class="muted">Owner email (admin): %s</p>' % _e(found["email"])
     out = ['<div class="head">%s<div class="grow"><h1>%s</h1>%s<p class="muted">%s</p><p class="muted">%s</p></div></div>%s'
            '<p><button class="chip" disabled>%s</button> <button class="chip" disabled>%s</button></p>'
            % (face, _e(name), '<p class="muted">%s <small>(%s)</small></p>' % (_e(bio), t["auto"]) if bio else "", _e(counts), links, credit, t["share"], t["claim"])]
@@ -135,18 +144,27 @@ def render_person(p, quotes, reels, lang, slug="", cards=None):
     return _doc(name, "".join(out) + _FILTER_JS, lang)
 
 
+_IMAGE = {"en": "Image", "he": "תמונה"}
+
+
+def _thumb(src):
+    return '<img class="thumb" src="%s" alt="" loading="lazy"> ' % _e(src) if src.startswith("https://") else ""
+
+
 def _table(values):
     return "<section><table>%s</table></section>" % "".join("<tr><th>%s</th><td>%s</td></tr>" % (_e(k.replace("_", " ")), _e(str(v))) for k, v in values.items())
 
 
-def render_list(people, q="", backfill=None, cards=None):
-    want = q.casefold()
+def render_list(people, q="", backfill=None, cards=None, faces=None):
+    want, faces = q.casefold(), faces or {}
+    coverage = ('<p class="muted">%d of %d creators have an image, %d a link</p>'
+                % (sum(bool(f["image"]) for f in faces.values()), len(faces), sum(bool(f["links"]) for f in faces.values()))) if faces else ""
     people = {s: p for s, p in people.items() if not want or want in (p["en"] or "").casefold() or want in (p["he"] or "").casefold()}
-    rows = "".join('<tr><td><a href="/person/%s?lang=en">%s%s</a></td><td>%s</td><td>%d</td></tr>'
-                   % (urllib.parse.quote(s), _creator_flag(p, cards or {}), _e(p["en"] or p["he"]), _e(", ".join(sorted({a["role"] for a in p["apps"]}))), len(p["apps"]))
+    rows = "".join('<tr><td><a href="/person/%s?lang=en">%s%s%s</a></td><td>%s</td><td>%d</td></tr>'
+                   % (urllib.parse.quote(s), _thumb((faces.get(s) or {}).get("image") or p.get("image") or ""), _creator_flag(p, cards or {}), _e(p["en"] or p["he"]), _e(", ".join(sorted({a["role"] for a in p["apps"]}))), len(p["apps"]))
                    for s, p in sorted(people.items(), key=lambda kv: (-sum(a["role"] != "mentioned" for a in kv[1]["apps"]), -len(kv[1]["apps"])))[:MAX_ROWS])
     stats = "<h2>All episodes</h2>" + _table(backfill) if backfill else ""
     search = '<form method="get"><input name="q" value="%s" placeholder="Name"> <button class="chip">Search</button></form>' % _e(q)
-    body = ('<h1>Creator pages</h1>%s'
+    body = ('<h1>Creator pages</h1>' + coverage + '%s'
             '%s<section><table><tr><th>Person</th><th>Roles</th><th>Episodes</th></tr>%s</table></section>') % (stats, search, rows)
     return _doc("Creator pages", body, "en")
