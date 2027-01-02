@@ -172,7 +172,7 @@ def build_people(episodes, visible, wikidata, archive_counts):
         apps.sort(key=lambda a: a["date"], reverse=True)
         photo = wd if on_air else {}          # a name match can be a namesake: no face on someone who was only talked about
         people[slug] = {"slug": slug, "key": k, "keys": keys, "en": en, "he": he, "qid": qid, "image": photo.get("image") or "", "image_credit": photo.get("image_credit") or "",
-                        "links": {**{k2: v2 for i in items for k2, v2 in (i[2].get("links") or {}).items()}, **(wd.get("links") or {})}, "apps": apps, "with": {}}
+                        "links": {**{k2: v2 for i in items for k2, v2 in (i[2].get("links") or {}).items()}, **((wd.get("links") or {}) if on_air else {})}, "apps": apps, "with": {}}
         for a in apps:
             by_vid.setdefault(a["vid"], []).append(slug)
     for slugs in by_vid.values():
