@@ -157,6 +157,15 @@ def _wanted(episodes, counts, known):
     return {k: found[k][0] for k in sorted(found, key=lambda k: (not found[k][1], -counts.get(k, 0), k))}
 
 
+def role_counts(people):
+    """How many people held each role, and how many held exactly each mix of roles (every person is in one mix)."""
+    mixes = [tuple(r for r in pp.ROLES if any(a["role"] == r for a in p["apps"])) for p in people.values()]
+    out = {"ever " + r: sum(r in m for m in mixes) for r in pp.ROLES}
+    for mix in (("creator",), ("guest",), ("mentioned",), ("creator", "guest"), ("creator", "mentioned"), ("guest", "mentioned"), pp.ROLES):
+        out[" + ".join(mix) + (" only" if len(mix) == 1 else "")] = mixes.count(tuple(mix))
+    return out
+
+
 def build():
     global _CACHE
     began = time.time()
@@ -181,7 +190,7 @@ def build():
             by_vid.setdefault(a["vid"], []).append(slug)
     on_air = sum(1 for p in people.values() if any(a["role"] != "mentioned" for a in p["apps"]))
     stats = {"pages": len(people), "creator_guest": on_air, "episodes": len(episodes),
-             "built": time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime()), "build_seconds": int(time.time() - began)}
+             "built": time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime()), "build_seconds": int(time.time() - began), **role_counts(people)}
     _CACHE = {"people": people, "by_vid": by_vid, "wanted": _wanted(episodes, counts, wikidata), "stats": stats,
               "store": dict(store, episodes=episodes, wikidata=wikidata, counts=counts)}
     va.log(f"people backfill: {stats['pages']} pages from {len(episodes)} episodes in {stats['build_seconds']}s")
