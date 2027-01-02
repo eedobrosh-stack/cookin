@@ -119,7 +119,7 @@ class Build(Base):
         out = page.render_list(people)
         self.assertEqual(out.count('href="/person/'), 500)
         self.assertLess(out.index('/person/zed'), out.index('/person/m0'))
-        self.assertEqual(page.render_list(people, {}, q="ZE").count('href="/person/'), 1)
+        self.assertEqual(page.render_list(people, q="ZE").count('href="/person/'), 1)
 
     def test_a_very_popular_person_page_stays_short(self):
         app = {"vid": "abcdefghijk", "slug": "e", "show": "S", "date": "", "title": "T", "title_en": "", "topics": [], "role": "mentioned",
