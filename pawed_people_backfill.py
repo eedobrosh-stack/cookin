@@ -201,7 +201,7 @@ def reels_of(p, store, limit=12):
     """A creator's own moments, from the reels the episodes already have. Only creators: the index is too loose about guests."""
     out, read = [], 0
     for a in p["apps"]:
-        if a["role"] != "creator" or a["vid"] in store["reels"]:          # the pilot's reels come with person_media
+        if a["role"] != "creator" or store["reels"].get(a["vid"]):       # the pilot's reels come with person_media
             continue
         if len(out) >= limit or read >= 40:
             break
@@ -211,7 +211,7 @@ def reels_of(p, store, limit=12):
             if not vidsum_render.reel_media(art):
                 continue
             e = store["episodes"].get(a["vid"]) or {}
-            mine = [r for r in pp.reels_for(art.get("gems"), e.get("mentions") or []) if r["key"] in p["keys"]]
+            mine = [r for r in pp.reels_for(art.get("reels"), e.get("mentions") or []) if r["key"] in p["keys"]]
         except Exception:
             continue
         vid = vidsum_render.reel_vid(art)

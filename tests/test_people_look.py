@@ -53,9 +53,12 @@ class Look(unittest.TestCase):
 class Reels(Base):
     def test_creator_gets_the_reels_of_their_own_moments_only(self):
         gems = [{"r": "host", "cs": 30, "t": "רגע", "te": "Host moment"}, {"r": "guest", "cs": 60, "te": "Guest moment"}]
-        self.add("abcdefghijk", ("Dana Cohen", "", "host"), ("Avi Levi", "", "guest"), gems=gems, reels=True)
+        self.add("abcdefghijk", ("Dana Cohen", "", "host"), ("Avi Levi", "", "guest"))
+        store = pp.empty_store()
+        store["reels"]["abcdefghijk"] = []                     # an episode the pilot read and found nothing in
         with open(os.path.join(va.ART_DIR, "s-abcdefghijk.json"), "w") as f:
-            json.dump(dict(self.arts[0], gems=gems, reels=True, kind="yt", vid="abcdefghijk"), f)
+            json.dump(dict(self.arts[0], reels=gems, kind="yt", vid="abcdefghijk"), f)
+        pp._save_store(store)
         self.build()
         status, body = self.request("/person/dana-cohen")
         self.assertIn("רגע", body)
