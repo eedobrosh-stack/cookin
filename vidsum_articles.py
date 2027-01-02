@@ -3386,6 +3386,8 @@ def start_background():
     pawed_people_backfill.start()
     import pawed_show_profiles
     pawed_show_profiles.start()
+    import pawed_quote_tr
+    pawed_quote_tr.start()
     threading.Thread(target=_idx_warm_loop, daemon=True).start()
 
 
@@ -5611,10 +5613,11 @@ def _people_get(handler, path, qs):
     import pawed_people_backfill
     import pawed_people_page
     import pawed_show_profiles
+    import pawed_people_i18n
+    import pawed_quote_tr
     user, status, body = current_user(handler), 404, "Not found"
     if user and user.get("admin"):
         built, store = pawed_people_backfill.cached(), pawed_people.load_store()
-        lang = "he" if (qs.get("lang") or ["he"])[0] == "he" else "en"
         shows, chans = pawed_show_profiles.load(), {c["id"]: c for c in _load_ch()["channels"]}
         def face(p, cards):
             sources = [(cards.get(a["vid"]) or {}).get("source_id") for a in p["apps"] if a["role"] == "creator"]
@@ -5637,10 +5640,14 @@ def _people_get(handler, path, qs):
             if p:
                 view = dict(built["store"], quotes=store["quotes"], reels=store["reels"])
                 _, reels = pawed_people.person_media(p, view)
-                quotes = pawed_people_backfill.highlights(p, lambda s: pawed_people._read(ART_DIR, s))
+                native = pawed_people_i18n.profile_lang(p, cards)
+                lang = "en" if (qs.get("lang") or [""])[0] == "en" else native
+                quotes = pawed_quote_tr.apply(pawed_people_backfill.highlights(p, lambda s: pawed_people._read(ART_DIR, s), lang=lang), lang)
+                labels = pawed_quote_tr.load().get("names|" + p["qid"]) if p.get("qid") else None
                 reels += pawed_people_backfill.reels_of(p, view)
                 on_air = any(a["role"] != "mentioned" for a in p["apps"])
-                status, body = 200, pawed_people_page.render_person(p, quotes, reels, lang, slug=slug if on_air else "", cards=cards, face=face(p, cards))
+                status, body = 200, pawed_people_page.render_person(p, quotes, reels, lang, slug=slug if on_air else "", cards=cards, face=face(p, cards), native=native,
+                                                                 native_name=pawed_people_i18n.native_name(p, lang, quotes, labels or {}) if lang != "en" else "")
     data = body.encode("utf-8")
     handler.send_response(status)
     handler.send_header("Content-Type", "text/html; charset=utf-8")

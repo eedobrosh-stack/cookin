@@ -3,19 +3,13 @@ import html
 import json
 import urllib.parse
 
+import pawed_i18n
 import pawed_people as pp
+import pawed_people_i18n as pi
 import vidsum_articles as va
 
 _e = html.escape
 _TOPIC_EN = dict(zip(va.TOPICS, ["Politics", "Technology", "Economy", "Sport", "Culture", "Health", "True crime", "History", "Comedy"]))
-_T = {
-    "en": {"creator": "Creator", "guest": "Guest", "mentioned": "Mentioned", "all": "All", "moments": "Best moments", "words": "In their words",
-           "about": "Talks about", "apps": "Appearances", "with": "Appears with", "play": "play at", "share": "Share", "claim": "Claim or fix this page",
-           "auto": "Automatic summary", "quotes": "Get quotes", "mostly": "Talks mostly about", "working": "Working. Reload in a few minutes", "comes": "Comes up in", "eps": "episodes", "photo": "Photo"},
-    "he": {"creator": "יוצר/ת", "guest": "אורח/ת", "mentioned": "אזכור", "all": "הכול", "moments": "רגעים נבחרים", "words": "במילים שלהם",
-           "about": "מדברים על", "apps": "הופעות", "with": "מופיעים יחד עם", "play": "נגנו מ", "share": "שיתוף", "claim": "זה העמוד שלכם? תקנו או בקשו הסרה",
-           "auto": "תקציר אוטומטי", "quotes": "הפקת ציטוטים", "mostly": "בעיקר על", "working": "בעבודה. רעננו בעוד כמה דקות", "comes": "עולה בנושאים", "eps": "פרקים", "photo": "צילום"},
-}
 _EXTRA = """body.ltr{direction:ltr;text-align:left}
 .head{display:flex;gap:18px;flex-wrap:wrap;align-items:center}.face{width:84px;height:84px;border-radius:50%;object-fit:cover;background:var(--chip);color:var(--chiptext);display:flex;align-items:center;justify-content:center;font-size:1.5rem;font-weight:700}
 .thumb{width:32px;height:32px;border-radius:50%;object-fit:cover;vertical-align:middle}.grow{flex:1;min-width:220px}.muted{color:var(--muted);font-size:.85rem;margin:4px 0}.muted a,.card a{color:var(--accent)}
@@ -38,7 +32,7 @@ document.querySelectorAll('[data-role]').forEach(function(c){c.hidden=f!=='all'&
 
 
 def _doc(title, body, lang):
-    d = ('dir="rtl" lang="he"', "") if lang == "he" else ('dir="ltr" lang="en"', ' class="ltr"')
+    d = ('dir="rtl" lang="he"', "") if lang == "he" else ('dir="ltr" lang="%s"' % lang, ' class="ltr"')
     return ('<!doctype html><html %s><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
             '<meta name="robots" content="noindex,nofollow"><title>%s | Pawed</title><style>%s\n%s</style></head><body%s><div class="wrap">%s</div></body></html>'
             % (d[0], _e(title), va.CSS % {"a": va.ACCENT}, _EXTRA, d[1], body))
@@ -55,16 +49,16 @@ def _section(title, inner):
     return "<section><h2>%s</h2>%s</section>" % (_e(title), inner) if inner else ""
 
 
-def _pull(q, lang):
+def _pull(q, lang, item):
     """A highlighted statement, boxed as in the article, with the episode and its release date."""
-    he, other = lang == "he", "en" if lang == "he" else "he"
-    text = q.get("text_" + lang) or q.get("text_" + other) or ""
-    speaker = q.get("speaker_" + lang) or q.get("speaker_" + other) or ""
+    he = lang == "he"
+    text = next((q["text_" + x] for x in (lang, "en", "he") if q.get("text_" + x)), "")
+    speaker = next((q["speaker_" + x] for x in (lang, "en", "he") if q.get("speaker_" + x)), "")
     second = pp.seconds(q.get("ts"))
     play = ' <a href="%s">▶ %s</a>' % (_e(_play(q, second or 0)), _e(q["ts"])) if second is not None else ""
-    title = (q.get("title") if he else q.get("title_en")) or q.get("title") or ""
+    title = (q.get("title") if he else ((item.get("tr") or {}).get(lang) or [""])[0] or q.get("title_en")) or q.get("title") or ""
     return ('<blockquote class="pull"><q dir="auto">%s</q><cite dir="auto">%s%s</cite><a class="from" dir="auto" href="/vidsum/article/%s%s">%s</a><small>%s</small></blockquote>'
-            % (_e(text), _e(speaker), play, urllib.parse.quote(q["slug"]), "" if he else "?lang=en", _e(title), _e(q.get("date") or "")))
+            % (_e(text), _e(speaker), play, urllib.parse.quote(q["slug"]), "" if he else "?lang=" + lang, _e(title), _e(q.get("date") or "")))
 
 
 MAX_APPS, MAX_WITH, MAX_ROWS = 100, 30, 500      # a name in thousands of episodes must still open
@@ -86,15 +80,20 @@ _PLATFORMS = {"youtube": "YouTube", "spotify": "Spotify", "apple": "Apple", "rss
 
 def _card(a, item, lang, t):
     """One appearance, laid out like the article cards on the site."""
+    tr = (item.get("tr") or {}).get(lang) or ["", ""]
     vid = a.get("vid") or ""
     src = item.get("image") or ("https://i.ytimg.com/vi/%s/mqdefault.jpg" % vid if item.get("kind") != "rss" and len(vid) == 11 else "")
     pic = '<img src="%s" alt="" loading="lazy">' % _e(src) if src.startswith("https://") else '<div class="noimg"></div>'
-    line = a.get("line_" + lang) or ""
+    he = lang == "he"
+    line = a.get("line_he" if he else "line_en") or ""
+    if not he and lang != "en" and line:                          # the two fixed lines have our words; a summary has the article's
+        fixed = {pi.T["en"]["took"]: t["took"], pi.T["en"]["named"]: t["named"]}
+        line = fixed.get(line) or (tr[1] if a["role"] == "creator" else "") or line
+    title = a["title"] if he else tr[0] or a.get("title_en") or a["title"]
     meta = " · ".join(x for x in (t[a["role"]], flag(item), a.get("show"), a.get("date"),
                                   next((_PLATFORMS[k] for k in _PLATFORMS if k in (item.get("pf") or {})), "")) if x)
     return ('<a class="ep" data-role="%s" href="/vidsum/article/%s%s"><div class="txt"><b dir="auto">%s</b>%s<small>%s</small></div>%s</a>'
-            % (a["role"], urllib.parse.quote(a["slug"]), "" if lang == "he" else "?lang=en",
-               _e((a.get("title_en") if lang == "en" else "") or a["title"]), '<span dir="auto">%s</span>' % _e(line) if line else "", _e(meta), pic))
+            % (a["role"], urllib.parse.quote(a["slug"]), "" if he else "?lang=" + lang, _e(title), '<span dir="auto">%s</span>' % _e(line) if line else "", _e(meta), pic))
 
 
 def _post(api, payload, label, working):
@@ -107,16 +106,18 @@ def render_building():
     return _doc("Creator pages", "<p>The pages are building. They are ready a few minutes after a restart; reload then.</p>", "en")
 
 
-def render_person(p, quotes, reels, lang, slug="", cards=None, face=None):
-    t = _T[lang]
-    name = p.get(lang) or p.get("en") or p.get("he")
+def render_person(p, quotes, reels, lang, slug="", cards=None, face=None, native=None, native_name=""):
+    t, native = pi.T[lang], native or lang
+    english = p.get("en") or p.get("he") or ""
+    name = native_name or (p.get("he") if lang == "he" else "") or english
+    both = _e(name) + (' <small dir="ltr">%s</small>' % _e(p["en"]) if p.get("en") and p["en"] != name else "")
     roles = [a["role"] for a in p["apps"]]
     counts = " · ".join("%s %d" % (t[r], roles.count(r)) for r in pp.ROLES if r in roles)
     topics = {}
     for a in p["apps"]:
         for x in a.get("topics") or []:
             topics[x] = topics.get(x, 0) + 1
-    topics = [x if lang == "he" else _TOPIC_EN.get(x, x) for x in sorted(topics, key=lambda x: -topics[x])[:5]]
+    topics = [pi.topic(x, _TOPIC_EN.get(x, x), lang) for x in sorted(topics, key=lambda x: -topics[x])[:5]]
     talks = any(r != "mentioned" for r in roles)
     shows = list(dict.fromkeys(a["show"] for a in p["apps"] if a["role"] == "creator"))
     bio = " · ".join(x for x in ((t["creator"] + ": " + ", ".join(shows)) if shows else "", (t["mostly" if talks else "comes"] + " " + ", ".join(topics[:2])) if topics else "") if x)
@@ -125,7 +126,7 @@ def render_person(p, quotes, reels, lang, slug="", cards=None, face=None):
     if src.startswith("https://"):
         face = '<img class="face" src="%s" alt="%s">' % (_e(src), _e(name))
         credit = ('<p class="muted">%s: %s, Wikimedia Commons</p>' % (t["photo"], _e(by)) if by else
-                  '<p class="muted">%s: %s</p>' % (_IMAGE[lang], _e(found.get("caption") or "")))
+                  '<p class="muted">%s: %s</p>' % (t["image"], _e(found.get("caption") or "")))
     else:
         face = '<div class="face" aria-hidden="true">%s</div>' % _e("".join(w[0] for w in name.split()[:2]))
         credit = ""
@@ -137,24 +138,25 @@ def render_person(p, quotes, reels, lang, slug="", cards=None, face=None):
         links = '<p class="muted">%s</p>' % links.replace("</a> <a", "</a> · <a")
     if found.get("email"):                                       # these pages are admin only
         links += '<p class="muted">Owner email (admin): %s</p>' % _e(found["email"])
-    out = ['<div class="head">%s<div class="grow"><h1>%s</h1>%s<p class="muted">%s</p><p class="muted">%s</p></div></div>%s'
+    switch = ('<a class="chip" href="?lang=en">English</a>' if lang != "en" else
+              '<a class="chip" href="/person/%s">%s</a>' % (urllib.parse.quote(slug or p.get("slug") or ""), _e(pawed_i18n.NATIVE[native])) if native != "en" else "")
+    out = ['<p style="text-align:end">%s</p>' % switch if switch else "",
+           '<div class="head">%s<div class="grow"><h1>%s</h1>%s<p class="muted">%s</p><p class="muted">%s</p></div></div>%s'
            '<p><button class="chip" disabled>%s</button> <button class="chip" disabled>%s</button></p>'
-           % (face, _e(name), '<p class="muted">%s <small>(%s)</small></p>' % (_e(bio), t["auto"]) if bio else "", _e(counts), links, credit, t["share"], t["claim"])]
+           % (face, both, '<p class="muted">%s <small>(%s)</small></p>' % (_e(bio), t["auto"]) if bio else "", _e(counts), links, credit, t["share"], t["claim"])]
     out.append(_section(t["moments"], '<div class="grid">%s</div>' % "".join(
         '<div class="card"><a href="%s">▶ %s</a><p class="muted">%s</p></div>'
         % (_e(_play(r, r["start"])), _e(r["title_he"] if lang == "he" else r["title_en"]), _e(r["show"])) for r in reels) if reels else ""))
-    out.append(_section(t["words"], "".join(_pull(q, lang) for q in quotes)))
+    by_slug = {a["slug"]: (cards or {}).get(a.get("vid")) or {} for a in p["apps"]}
+    out.append(_section(t["words"], "".join(_pull(q, lang, by_slug.get(q.get("slug")) or {}) for q in quotes)))
     out.append(_section(t["about" if talks else "comes"], "".join('<span class="chip">%s</span> ' % _e(x) for x in topics)))
     chips = '<p><button class="chip" data-f="all" aria-pressed="true">%s %d</button> %s</p>' % (t["all"], len(roles), " ".join(
         '<button class="chip" data-f="%s" aria-pressed="false">%s %d</button>' % (r, t[r], roles.count(r)) for r in pp.ROLES if r in roles))
     out.append(_section(t["apps"], chips + "".join(_card(a, (cards or {}).get(a.get("vid")) or {}, lang, t) for a in p["apps"][:MAX_APPS])))
     out.append(_section(t["with"], "".join(
-        '<a class="chip" href="/person/%s?lang=%s">%s · %d %s</a> ' % (urllib.parse.quote(s), lang, _e(p["with_names"].get(s, {}).get(lang) or s), n, t["eps"])
+        '<a class="chip" href="/person/%s%s" dir="auto">%s · %d %s</a> ' % (urllib.parse.quote(s), "?lang=en" if lang == "en" and native != "en" else "", _e(p["with_names"].get(s, {}).get("en") or s), n, t["eps"])
         for s, n in sorted(p["with"].items(), key=lambda kv: -kv[1])[:MAX_WITH])))
     return _doc(name, "".join(out) + _FILTER_JS, lang)
-
-
-_IMAGE = {"en": "Image", "he": "תמונה"}
 
 
 def _thumb(src):
@@ -170,7 +172,7 @@ def render_list(people, q="", backfill=None, cards=None, faces=None):
     coverage = ('<p class="muted">%d of %d creators have an image, %d a link</p>'
                 % (sum(bool(f["image"]) for f in faces.values()), len(faces), sum(bool(f["links"]) for f in faces.values()))) if faces else ""
     people = {s: p for s, p in people.items() if not want or want in (p["en"] or "").casefold() or want in (p["he"] or "").casefold()}
-    rows = "".join('<tr><td><a href="/person/%s?lang=en">%s%s%s</a></td><td>%s</td><td>%d</td></tr>'
+    rows = "".join('<tr><td><a href="/person/%s">%s%s%s</a></td><td>%s</td><td>%d</td></tr>'
                    % (urllib.parse.quote(s), _thumb((faces.get(s) or {}).get("image") or p.get("image") or ""), _creator_flag(p, cards or {}), _e(p["en"] or p["he"]), _e(", ".join(sorted({a["role"] for a in p["apps"]}))), len(p["apps"]))
                    for s, p in sorted(people.items(), key=lambda kv: (-sum(a["role"] != "mentioned" for a in kv[1]["apps"]), -len(kv[1]["apps"])))[:MAX_ROWS])
     stats = "<h2>All episodes</h2>" + _table(backfill) if backfill else ""

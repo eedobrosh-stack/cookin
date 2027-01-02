@@ -264,7 +264,7 @@ def _said_by(block, names):
     return pp.pawed_index._key(who) in names
 
 
-def highlights(p, read_article, limit=30):
+def highlights(p, read_article, limit=30, lang=""):
     """The pull quotes their episodes' articles attribute to this creator or guest."""
     names = {pp.pawed_index._key(p[k]) for k in ("en", "he") if pp._full_name(p.get(k))}
     if not names or all(a["role"] == "mentioned" for a in p["apps"]):
@@ -279,6 +279,7 @@ def highlights(p, read_article, limit=30):
             paired = list(zip(he, en)) if len(he) == len(en) else [(b, None) for b in he] + [(None, b) for b in en]
             mine = [(h or {}, e or {}) for h, e in paired if _said_by(h, names) or _said_by(e, names)]
             vid = vidsum_render.reel_vid(art) if mine else ""
+            own = _quote_blocks((art.get("tr") or {}).get(lang)) if mine and lang not in ("", "he", "en") else []
         except Exception:                                    # one bad or missing article must not empty the page
             continue
         for h, e in mine:
@@ -288,6 +289,9 @@ def highlights(p, read_article, limit=30):
                         "speaker_en": _str(e.get("speaker")), "ts": _str(h.get("ts") or e.get("ts")), "vid": vid, "slug": a["slug"],
                         "kind": "yt" if vid else "rss", "title": a.get("title") or "", "title_en": a.get("title_en") or "",
                         "date": a.get("date") or "", "show": a.get("show") or ""})
+            n = next((i for i, b in enumerate(he) if b is h), -1)            # editions keep the Hebrew block order
+            if len(own) == len(he) and n >= 0 and _str(own[n].get("text")):
+                out[-1].update({"text_" + lang: _str(own[n]["text"]), "speaker_" + lang: _str(own[n].get("speaker")), "edition": True})
     return out[:limit]
 
 
