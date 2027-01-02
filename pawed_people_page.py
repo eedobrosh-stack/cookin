@@ -144,7 +144,7 @@ def render_list(people, q="", backfill=None, cards=None):
     people = {s: p for s, p in people.items() if not want or want in (p["en"] or "").casefold() or want in (p["he"] or "").casefold()}
     rows = "".join('<tr><td><a href="/person/%s?lang=en">%s%s</a></td><td>%s</td><td>%d</td></tr>'
                    % (urllib.parse.quote(s), _creator_flag(p, cards or {}), _e(p["en"] or p["he"]), _e(", ".join(sorted({a["role"] for a in p["apps"]}))), len(p["apps"]))
-                   for s, p in sorted(people.items(), key=lambda kv: (all(a["role"] == "mentioned" for a in kv[1]["apps"]), -len(kv[1]["apps"])))[:MAX_ROWS])
+                   for s, p in sorted(people.items(), key=lambda kv: (-sum(a["role"] != "mentioned" for a in kv[1]["apps"]), -len(kv[1]["apps"])))[:MAX_ROWS])
     stats = "<h2>All episodes</h2>" + _table(backfill) if backfill else ""
     search = '<form method="get"><input name="q" value="%s" placeholder="Name"> <button class="chip">Search</button></form>' % _e(q)
     body = ('<h1>Creator pages</h1>%s'

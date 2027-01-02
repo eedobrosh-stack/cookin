@@ -641,7 +641,7 @@ async function loadUsers(){
 }
 async function load(){
   D = await (await fetch('/api/vidsum/sources')).json();
-  if(!$('n_lang').options.length){ $('n_lang').innerHTML = opts(D.languages,'he'); $('n_vert').innerHTML = '<option value="">אוטומטי (לפי התוכן)</option>'+opts(D.verticals,''); }
+  if(!$('n_lang').options.length){ $('n_lang').innerHTML = '<option value="">בחרו שפה</option>'+opts(D.languages,''); $('n_vert').innerHTML = '<option value="">אוטומטי (לפי התוכן)</option>'+opts(D.verticals,''); }
   render(); loadUsers();
 }
 document.getElementById('today').textContent = new Date().toLocaleDateString(({he:'he-IL',en:'en-US',de:'de-DE',fr:'fr-FR',it:'it-IT',es:'es-ES',pt:'pt-BR',nl:'nl-NL',ja:'ja-JP',zh:'zh-TW',ko:'ko-KR',sv:'sv-SE',no:'nb-NO',fi:'fi-FI'})[window.LANG]||'en-US',{weekday:'long',day:'numeric',month:'long',year:'numeric'});

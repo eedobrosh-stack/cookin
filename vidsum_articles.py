@@ -3964,7 +3964,7 @@ def sources_hidden_count(viewer):
 def add_source(req, user=None):
     url = str(req.get("url") or "").strip()
     name = str(req.get("name") or "").strip()
-    lang = req.get("language") if req.get("language") in LANGS else "he"
+    lang = req.get("language") if req.get("language") in LANGS else ""
     vert = req.get("vertical") if req.get("vertical") in TOPICS else "תרבות"
     v_auto = req.get("vertical") not in TOPICS            # no section chosen: it follows the first article's section once one is written
     admin = bool(user and user.get("admin"))
@@ -3979,6 +3979,8 @@ def add_source(req, user=None):
             url = vidsum_feeds.itunes_find(name) or ""
         except Exception:
             url = ""
+    if (not url or _is_youtube_ref(url)) and req.get("language") not in LANGS:      # a feed states its own language; a channel does not, so never guess Hebrew
+        raise ValueError("choose the show's language")
     if not url:                                   # pod name only: stays inactive until a YouTube URL is attached
         if not name:
             raise ValueError("enter a podcast name, or a YouTube URL")
