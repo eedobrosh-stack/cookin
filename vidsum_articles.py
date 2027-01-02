@@ -606,9 +606,9 @@ LUNA_HTTP = _WriteGate(int(os.environ.get("LUNA_HTTP", "4")))      # every LunaR
 
 
 def _http_rank(task):
-    """Article writing and the pilot's names calls first, in turn; everything else behind them.
-    (Behind translation and reels, a names call waited minutes for a slot.)"""
-    return 0 if task in ("article", "people") else 1
+    """Article writing and the pilot's names calls first, in turn, then profile-page quotes, then everything else.
+    (Behind translation and reels, a names call waited minutes for a slot, and profile quotes stayed in English.)"""
+    return 0 if task in ("article", "people") else 1 if task == "people-quote-tr" else 2
 
 
 def _http_limits(task):

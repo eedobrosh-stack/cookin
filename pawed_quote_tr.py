@@ -104,6 +104,8 @@ def translate_waiting(model=_model):
             TRIES.pop(k, None)
         if new:
             save(dict(load(), **new))
+        left = len(WAITING)
+    va.log("people quote translation: saved %d of %d (%s), %d waiting" % (len(new), len(batch), lang, left))
     return len(new)
 
 
