@@ -3382,6 +3382,8 @@ def start_background():
     vidsum_gems.start()
     import pawed_index
     pawed_index.start()
+    import pawed_people_backfill
+    pawed_people_backfill.start()
     threading.Thread(target=_idx_warm_loop, daemon=True).start()
 
 
@@ -5602,23 +5604,28 @@ def _load_reel_reviews():
 def _people_get(handler, path, qs):
     """Creator pages pilot: admin only, everyone else sees a plain 404."""
     import pawed_people
+    import pawed_people_backfill
     import pawed_people_page
     user, status, body = current_user(handler), 404, "Not found"
     if user and user.get("admin"):
-        store = pawed_people.load_store()
-        visible = {i.get("vid") for i in public_items()} if store["episodes"] else set()
-        if store["episodes"]:
-            store["counts"] = pawed_people.archive_counts(visible)
-        people = pawed_people.pages(store, visible)
+        built, store = pawed_people_backfill.cached(), pawed_people.load_store()
+        lang = "he" if (qs.get("lang") or ["he"])[0] == "he" else "en"
         if path.startswith("/vidsum/people"):
-            import pawed_people_backfill
-            check = pawed_people_backfill.compare(store, _article_index())
-            status, body = 200, pawed_people_page.render_list(people, pawed_people.report(store, visible), check)
+            visible = {i.get("vid") for i in public_items()} if store["episodes"] else set()
+            if store["episodes"]:
+                store["counts"] = pawed_people.archive_counts(visible)
+            status, body = 200, pawed_people_page.render_list(
+                built["people"] if built else {}, pawed_people.report(store, visible), pawed_people_backfill.compare(store, _article_index()),
+                q=(qs.get("q") or [""])[0].strip(), backfill=built["stats"] if built else {"pages": "building, ready a few minutes after a restart"})
+        elif not built:
+            status, body = 200, pawed_people_page.render_building()
         else:
-            p = people.get(urllib.parse.unquote(path[len("/person/"):]).strip("/"))
-            if p:
-                lang = "he" if (qs.get("lang") or ["he"])[0] == "he" else "en"
-                status, body = 200, pawed_people_page.render_person(p, *pawed_people.person_media(p, store), lang)
+            slug = urllib.parse.unquote(path[len("/person/"):]).strip("/")
+            if slug in built["people"]:
+                p = pawed_people_backfill.fill_with(slug)
+                media = pawed_people.person_media(p, dict(built["store"], quotes=store["quotes"], reels=store["reels"]))
+                on_air = any(a["role"] != "mentioned" for a in p["apps"])
+                status, body = 200, pawed_people_page.render_person(p, *media, lang, slug=slug if on_air else "")
     data = body.encode("utf-8")
     handler.send_response(status)
     handler.send_header("Content-Type", "text/html; charset=utf-8")
@@ -5630,6 +5637,15 @@ def _people_get(handler, path, qs):
 
 
 def handle_post(handler, path, req):
+    if path == "/api/vidsum/admin/people/quotes":
+        user = current_user(handler)
+        if not (user and user.get("admin")):
+            handler._json({"error": "forbidden"}, 403)
+        else:
+            import pawed_people_backfill
+            threading.Thread(target=pawed_people_backfill.quotes_for_person, args=(str(req.get("slug") or ""),), daemon=True, name="people-quotes").start()
+            handler._json({"ok": True})
+        return True
     if path == "/api/vidsum/admin/people/pilot":
         user = current_user(handler)
         if not (user and user.get("admin")):

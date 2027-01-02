@@ -1,5 +1,6 @@
 """Creator pages (pilot): the person page and the admin list. Admin only, never indexed."""
 import html
+import json
 import urllib.parse
 
 import pawed_people as pp
@@ -10,10 +11,10 @@ _TOPIC_EN = dict(zip(va.TOPICS, ["Politics", "Technology", "Economy", "Sport", "
 _T = {
     "en": {"creator": "Creator", "guest": "Guest", "mentioned": "Mentioned", "all": "All", "moments": "Best moments", "words": "In their words",
            "about": "Talks about", "apps": "Appearances", "with": "Appears with", "play": "play at", "share": "Share", "claim": "Claim or fix this page",
-           "auto": "Automatic summary", "mostly": "Talks mostly about", "comes": "Comes up in", "eps": "episodes", "photo": "Photo"},
+           "auto": "Automatic summary", "quotes": "Get quotes", "mostly": "Talks mostly about", "comes": "Comes up in", "eps": "episodes", "photo": "Photo"},
     "he": {"creator": "יוצר/ת", "guest": "אורח/ת", "mentioned": "אזכור", "all": "הכול", "moments": "רגעים נבחרים", "words": "במילים שלהם",
            "about": "מדברים על", "apps": "הופעות", "with": "מופיעים יחד עם", "play": "נגנו מ", "share": "שיתוף", "claim": "זה העמוד שלכם? תקנו או בקשו הסרה",
-           "auto": "תקציר אוטומטי", "mostly": "בעיקר על", "comes": "עולה בנושאים", "eps": "פרקים", "photo": "צילום"},
+           "auto": "תקציר אוטומטי", "quotes": "הפקת ציטוטים", "mostly": "בעיקר על", "comes": "עולה בנושאים", "eps": "פרקים", "photo": "צילום"},
 }
 _EXTRA = """body.ltr{direction:ltr;text-align:left}
 .head{display:flex;gap:18px;flex-wrap:wrap;align-items:center}.face{width:84px;height:84px;border-radius:50%;object-fit:cover;background:var(--chip);color:var(--chiptext);display:flex;align-items:center;justify-content:center;font-size:1.5rem;font-weight:700}
@@ -45,7 +46,19 @@ def _section(title, inner):
     return "<section><h2>%s</h2>%s</section>" % (_e(title), inner) if inner else ""
 
 
-def render_person(p, quotes, reels, lang):
+MAX_APPS, MAX_WITH, MAX_ROWS = 100, 30, 500      # a name in thousands of episodes must still open
+
+
+def _post(api, payload, label):
+    js = "this.disabled=true;fetch('%s',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(%s)})" % (api, json.dumps(payload))
+    return '<p><button class="chip" onclick="%s">%s</button></p>' % (_e(js), _e(label))
+
+
+def render_building():
+    return _doc("Creator pages", "<p>The pages are building. They are ready a few minutes after a restart; reload then.</p>", "en")
+
+
+def render_person(p, quotes, reels, lang, slug=""):
     t = _T[lang]
     name = p.get(lang) or p.get("en") or p.get("he")
     roles = [a["role"] for a in p["apps"]]
@@ -69,6 +82,8 @@ def render_person(p, quotes, reels, lang):
     out = ['<div class="head">%s<div class="grow"><h1>%s</h1>%s<p class="muted">%s</p><p class="muted">%s</p></div></div>%s'
            '<p><button class="chip" disabled>%s</button> <button class="chip" disabled>%s</button></p>'
            % (face, _e(name), '<p class="muted">%s <small>(%s)</small></p>' % (_e(bio), t["auto"]) if bio else "", _e(counts), links, credit, t["share"], t["claim"])]
+    if slug:
+        out.append(_post("/api/vidsum/admin/people/quotes", {"slug": slug}, t["quotes"]))
     out.append(_section(t["moments"], '<div class="grid">%s</div>' % "".join(
         '<div class="card"><a href="%s">▶ %s</a><p class="muted">%s</p></div>'
         % (_e(_play(r, r["start"])), _e(r["title_he"] if lang == "he" else r["title_en"]), _e(r["show"])) for r in reels) if reels else ""))
@@ -82,10 +97,10 @@ def render_person(p, quotes, reels, lang):
     out.append(_section(t["apps"], chips + "".join(
         '<div class="card" data-role="%s"><p class="muted"><span class="chip">%s</span> %s · %s</p><a href="/vidsum/article/%s%s">%s</a><p class="muted">%s</p></div>'
         % (a["role"], t[a["role"]], _e(a["show"]), _e(a["date"]), urllib.parse.quote(a["slug"]), "" if lang == "he" else "?lang=en",
-           _e((a.get("title_en") if lang == "en" else "") or a["title"]), _e(a.get("line_" + lang) or "")) for a in p["apps"])))
+           _e((a.get("title_en") if lang == "en" else "") or a["title"]), _e(a.get("line_" + lang) or "")) for a in p["apps"][:MAX_APPS])))
     out.append(_section(t["with"], "".join(
         '<a class="chip" href="/person/%s?lang=%s">%s · %d %s</a> ' % (urllib.parse.quote(s), lang, _e(p["with_names"].get(s, {}).get(lang) or s), n, t["eps"])
-        for s, n in sorted(p["with"].items(), key=lambda kv: -kv[1]))))
+        for s, n in sorted(p["with"].items(), key=lambda kv: -kv[1])[:MAX_WITH])))
     return _doc(name, "".join(out) + _FILTER_JS, lang)
 
 
@@ -93,12 +108,15 @@ def _table(values):
     return "<section><table>%s</table></section>" % "".join("<tr><th>%s</th><td>%s</td></tr>" % (_e(k.replace("_", " ")), _e(str(v))) for k, v in values.items())
 
 
-def render_list(people, rep, check=None):
+def render_list(people, rep, check=None, q="", backfill=None):
+    want = q.casefold()
+    people = {s: p for s, p in people.items() if not want or want in (p["en"] or "").casefold() or want in (p["he"] or "").casefold()}
     rows = "".join('<tr><td><a href="/person/%s?lang=en">%s</a></td><td>%s</td><td>%d</td></tr>'
                    % (urllib.parse.quote(s), _e(p["en"] or p["he"]), _e(", ".join(sorted({a["role"] for a in p["apps"]}))), len(p["apps"]))
-                   for s, p in sorted(people.items(), key=lambda kv: (all(a["role"] == "mentioned" for a in kv[1]["apps"]), -len(kv[1]["apps"]))))
-    stats = _table(rep) + ("<h2>Index check</h2>" + _table(check) if check else "")
-    body = ('<h1>Creator pages pilot</h1>%s'
+                   for s, p in sorted(people.items(), key=lambda kv: (all(a["role"] == "mentioned" for a in kv[1]["apps"]), -len(kv[1]["apps"])))[:MAX_ROWS])
+    stats = ("<h2>All episodes</h2>" + _table(backfill) if backfill else "") + "<h2>Pilot</h2>" + _table(rep) + ("<h2>Index check</h2>" + _table(check) if check else "")
+    search = '<form method="get"><input name="q" value="%s" placeholder="Name"> <button class="chip">Search</button></form>' % _e(q)
+    body = ('<h1>Creator pages</h1>%s'
             '<p><button class="chip" onclick="this.disabled=true;fetch(\'/api/vidsum/admin/people/pilot\',{method:\'POST\',headers:{\'Content-Type\':\'application/json\'},body:\'{}\'}).then(function(){location.reload()})">Run or resume the pilot</button></p>'
-            '<section><table><tr><th>Person</th><th>Roles</th><th>Episodes</th></tr>%s</table></section>') % (stats, rows)
+            '%s<section><table><tr><th>Person</th><th>Roles</th><th>Episodes</th></tr>%s</table></section>') % (stats, search, rows)
     return _doc("Creator pages pilot", body, "en")

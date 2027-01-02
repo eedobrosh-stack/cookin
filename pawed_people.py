@@ -122,7 +122,7 @@ def _he_name(m):
     return " ".join(re.sub(r"[.'\"\u05f3\u05f4]", "", name).split()) if _full_name(name) else ""
 
 
-def build_people(episodes, visible, wikidata, archive_counts):
+def build_people(episodes, visible, wikidata, archive_counts, with_links=True):
     """{page slug: Person}. A Wikidata ID (for mentions, or people on air whose link confirms it) merges across shows;
     otherwise spellings of one name, or of one Hebrew name, merge only within one show."""
     shows = {pawed_index._key(e.get("show")) for e in episodes.values()}
@@ -175,7 +175,7 @@ def build_people(episodes, visible, wikidata, archive_counts):
                         "links": {**{k2: v2 for i in items for k2, v2 in (i[2].get("links") or {}).items()}, **((wd.get("links") or {}) if on_air else {})}, "apps": apps, "with": {}}
         for a in apps:
             by_vid.setdefault(a["vid"], []).append(slug)
-    for slugs in by_vid.values():
+    for slugs in by_vid.values() if with_links else ():     # pairwise over a whole archive is memory the server does not have
         for a in slugs:
             for b in slugs:
                 if a != b:

@@ -2,12 +2,20 @@
 
 Design: docs/superpowers/specs/2027-01-02-creators-backfill-design.md
 """
+import json
+import os
 import re
+import threading
 import time
 
 import pawed_people as pp
+import vidsum_articles as va
 
 ROLE = {"host": "creator", "guest": "guest", "mentioned": "mentioned"}
+WD_PATH = os.path.join(va.multiuser.DATA_DIR, "vidsum_people_wikidata.json")
+QUOTE_EPISODES = 10
+_CACHE = None                              # the last build; page requests only ever read this
+_SEEN = {}
 NAMES_MAX_AGE_S = 86400                    # how long text search keeps one list of names before rereading the archive with a newer one
 
 
@@ -101,3 +109,142 @@ def add_missed(episodes, people, read_article, seen, now=None, pause=0.0):
                 e["mentions"].append({"kind": "person", "en": en, "he": he, "role": "mentioned", "sure": True})
                 added += 1
     return added
+
+
+# ------------------------------------------------------------------ build and cache ---
+def load_wd():
+    try:
+        with open(WD_PATH, encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {}
+
+
+def _save_wd(cache):
+    with open(WD_PATH + ".tmp", "w", encoding="utf-8") as f:
+        json.dump(cache, f, ensure_ascii=False)
+    os.replace(WD_PATH + ".tmp", WD_PATH)
+
+
+def _wanted(episodes, counts, known):
+    """{key: name} still to look up on Wikidata: full names on air, or named in 3 or more articles. People on air and the most named first."""
+    found = {}
+    for e in episodes.values():
+        for m in e.get("mentions") or []:
+            k, on_air = pp._key(m), m.get("role") != "mentioned"
+            if k in known or " " not in k or not m.get("sure") or not m.get("en") or not (on_air or counts.get(k, 0) >= 3):
+                continue
+            name, was = found.get(k, (m["en"], False))
+            found[k] = (name, was or on_air)
+    return {k: found[k][0] for k in sorted(found, key=lambda k: (not found[k][1], -counts.get(k, 0), k))}
+
+
+def build():
+    global _CACHE
+    began = time.time()
+    items = {i["slug"]: i for i in va.public_items()}
+    visible = {i.get("vid") for i in items.values()}
+    store = pp.load_store()
+    episodes = index_episodes(va._article_index(), items)
+    episodes.update({v: e for v, e in store["episodes"].items() if v in visible})      # the pilot read these fully
+    wikidata = dict(store["wikidata"], **load_wd())
+    counts = pp.archive_counts(visible)
+
+    def make():
+        return pp.build_people(episodes, visible, wikidata, counts, with_links=False)
+
+    people = make()
+    if add_missed(episodes, people, lambda slug: pp._read(va.ART_DIR, slug), _SEEN, pause=0.01):
+        people = make()
+    by_vid = {}
+    for slug, p in people.items():
+        for a in p["apps"]:
+            by_vid.setdefault(a["vid"], []).append(slug)
+    on_air = sum(1 for p in people.values() if any(a["role"] != "mentioned" for a in p["apps"]))
+    stats = {"pages": len(people), "creator_guest": on_air, "episodes": len(episodes),
+             "built": time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime()), "build_seconds": int(time.time() - began)}
+    _CACHE = {"people": people, "by_vid": by_vid, "wanted": _wanted(episodes, counts, wikidata), "stats": stats,
+              "store": dict(store, episodes=episodes, wikidata=wikidata, counts=counts)}
+    va.log(f"people backfill: {stats['pages']} pages from {len(episodes)} episodes in {stats['build_seconds']}s")
+
+
+def cached():
+    return _CACHE
+
+
+def fill_with(slug):
+    """One person with their "appears with" list."""
+    c = _CACHE
+    p = c["people"][slug]
+    shared = {}
+    for a in p["apps"]:
+        for other in c["by_vid"].get(a["vid"], []):
+            if other != slug:
+                shared[other] = shared.get(other, 0) + 1
+    names = {s: {"en": c["people"][s]["en"] or c["people"][s]["he"], "he": c["people"][s]["he"] or c["people"][s]["en"]} for s in shared}
+    return dict(p, **{"with": shared, "with_names": names})
+
+
+def lookup_some(n, fetch=pp._get_json, pause=1.0):
+    """Look up up to n waiting names. A network error is not an answer: nothing is cached and the batch stops."""
+    cache, done = load_wd(), 0
+    for key, name in (_CACHE or {}).get("wanted", {}).items():
+        if done >= n:
+            break
+        if key in cache:
+            continue
+        try:
+            cache[key] = pp.wikidata_match(name, fetch) or {}
+        except (OSError, ValueError) as e:
+            va.log(f"people wikidata {key}: {str(e)[:80]}")
+            break
+        done += 1
+        time.sleep(pause)
+    if done:
+        _save_wd(cache)
+    return done
+
+
+# ------------------------------------------------------------------ quotes on request ---
+def quotes_for_person(slug):
+    """Quotes for one person's newest appearances on air. Shares the pilot's lock, so neither overwrites the other's store."""
+    c = _CACHE
+    p = (c or {}).get("people", {}).get(slug)
+    if not p:
+        return
+    with pp._RUNNING:
+        store, tried = pp.load_store(), 0
+        for a in p["apps"]:                                    # newest first
+            vid = a["vid"]
+            if tried >= QUOTE_EPISODES:
+                break
+            if a["role"] == "mentioned" or vid in store["quotes"]:
+                continue
+            try:
+                transcript = pp._read(va.TR_DIR, vid).get("transcript") or ""
+                if not transcript:
+                    continue
+                tried += 1
+                store["quotes"][vid] = pp.extract_quotes(vid, transcript, c["store"]["episodes"][vid]["mentions"])
+            except Exception as e:
+                va.log(f"people quotes {a['slug']}: {str(e)[:160]}")
+                continue
+            pp._save_store(store)
+
+
+def _loop():
+    time.sleep(300)                                            # let a fresh start settle first
+    while True:
+        try:
+            build()
+            until = time.time() + 3600
+            while time.time() < until:
+                if not lookup_some(20):
+                    time.sleep(600)
+        except Exception as e:
+            va.log(f"people backfill: {str(e)[:160]}")
+            time.sleep(600)
+
+
+def start():
+    threading.Thread(target=_loop, daemon=True, name="people-backfill").start()
