@@ -5611,12 +5611,9 @@ def _people_get(handler, path, qs):
         built, store = pawed_people_backfill.cached(), pawed_people.load_store()
         lang = "he" if (qs.get("lang") or ["he"])[0] == "he" else "en"
         if path.startswith("/vidsum/people"):
-            visible = {i.get("vid") for i in public_items()} if store["episodes"] else set()
-            if store["episodes"]:
-                store["counts"] = pawed_people.archive_counts(visible)
             status, body = 200, pawed_people_page.render_list(
-                built["people"] if built else {}, pawed_people.report(store, visible), pawed_people_backfill.compare(store, _article_index()),
-                q=(qs.get("q") or [""])[0].strip(), backfill=built["stats"] if built else {"pages": "building, ready a few minutes after a restart"},
+                built["people"] if built else {}, q=(qs.get("q") or [""])[0].strip(),
+                backfill=built["stats"] if built else {"pages": "building, ready a few minutes after a restart"},
                 cards={i.get("vid"): i for i in public_items()})
         elif not built:
             status, body = 200, pawed_people_page.render_building()

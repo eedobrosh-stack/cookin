@@ -116,7 +116,7 @@ class Build(Base):
         mk = lambda n, role: {"slug": n, "en": n, "he": "", "apps": [{"role": role}]}
         people = {"m%d" % i: mk("m%d" % i, "mentioned") for i in range(600)}
         people["zed"] = mk("zed", "guest")
-        out = page.render_list(people, {})
+        out = page.render_list(people)
         self.assertEqual(out.count('href="/person/'), 500)
         self.assertLess(out.index('/person/zed'), out.index('/person/m0'))
         self.assertEqual(page.render_list(people, {}, q="ZE").count('href="/person/'), 1)

@@ -45,7 +45,7 @@ class Look(unittest.TestCase):
 
     def test_creator_has_the_show_country_flag_on_the_list_and_others_do_not(self):
         mk = lambda slug, role: {"slug": slug, "en": slug, "he": "", "apps": [dict(APP, role=role)]}
-        h = page.render_list({"cr": mk("cr", "creator"), "gu": mk("gu", "guest")}, {}, cards={"abcdefghijk": dict(ITEM, lang="en", afc="GB")})
+        h = page.render_list({"cr": mk("cr", "creator"), "gu": mk("gu", "guest")}, cards={"abcdefghijk": dict(ITEM, lang="en", afc="GB")})
         self.assertIn("\U0001F1EC\U0001F1E7 cr</a>", h)
         self.assertIn(">gu</a>", h)
 

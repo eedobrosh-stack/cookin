@@ -1,4 +1,4 @@
-"""Creator pages (pilot): the person page and the admin list. Admin only, never indexed."""
+"""Creator pages: the person page and the admin list. Admin only, never indexed."""
 import html
 import json
 import urllib.parse
@@ -139,15 +139,14 @@ def _table(values):
     return "<section><table>%s</table></section>" % "".join("<tr><th>%s</th><td>%s</td></tr>" % (_e(k.replace("_", " ")), _e(str(v))) for k, v in values.items())
 
 
-def render_list(people, rep, check=None, q="", backfill=None, cards=None):
+def render_list(people, q="", backfill=None, cards=None):
     want = q.casefold()
     people = {s: p for s, p in people.items() if not want or want in (p["en"] or "").casefold() or want in (p["he"] or "").casefold()}
     rows = "".join('<tr><td><a href="/person/%s?lang=en">%s%s</a></td><td>%s</td><td>%d</td></tr>'
                    % (urllib.parse.quote(s), _creator_flag(p, cards or {}), _e(p["en"] or p["he"]), _e(", ".join(sorted({a["role"] for a in p["apps"]}))), len(p["apps"]))
                    for s, p in sorted(people.items(), key=lambda kv: (all(a["role"] == "mentioned" for a in kv[1]["apps"]), -len(kv[1]["apps"])))[:MAX_ROWS])
-    stats = ("<h2>All episodes</h2>" + _table(backfill) if backfill else "") + "<h2>Pilot</h2>" + _table(rep) + ("<h2>Index check</h2>" + _table(check) if check else "")
+    stats = "<h2>All episodes</h2>" + _table(backfill) if backfill else ""
     search = '<form method="get"><input name="q" value="%s" placeholder="Name"> <button class="chip">Search</button></form>' % _e(q)
     body = ('<h1>Creator pages</h1>%s'
-            '<p><button class="chip" onclick="this.disabled=true;fetch(\'/api/vidsum/admin/people/pilot\',{method:\'POST\',headers:{\'Content-Type\':\'application/json\'},body:\'{}\'}).then(function(){location.reload()})">Run or resume the pilot</button></p>'
             '%s<section><table><tr><th>Person</th><th>Roles</th><th>Episodes</th></tr>%s</table></section>') % (stats, search, rows)
-    return _doc("Creator pages pilot", body, "en")
+    return _doc("Creator pages", body, "en")
