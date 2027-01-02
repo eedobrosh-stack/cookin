@@ -26,7 +26,7 @@ class Render(unittest.TestCase):
         self.assertIn("דנה כהן", h)
 
     def test_quote_plays_from_its_second_and_shows_translation(self):
-        q = {"key": "dana cohen", "text": "a quote", "ts": "1:05", "he": "ציטוט", "vid": "abcdefghijk", "slug": "ep-one", "show": "Show A", "kind": "yt"}
+        q = {"key": "dana cohen", "text_en": "a quote", "text_he": "ציטוט", "ts": "1:05", "vid": "abcdefghijk", "slug": "ep-one", "show": "Show A", "kind": "yt"}
         h = page.render_person(P, quotes=[q], reels=[], lang="he")
         self.assertIn("watch?v=abcdefghijk&amp;t=65s", h)
         self.assertIn("ציטוט", h)

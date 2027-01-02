@@ -252,6 +252,45 @@ def lookup_some(n, fetch=pp._get_json, pause=1.0):
     return done
 
 
+# ------------------------------------------------------------------ statements the articles highlighted ---
+def _quote_blocks(art):
+    blocks = art.get("blocks") if isinstance(art, dict) else None
+    return [b for b in blocks or [] if isinstance(b, dict) and b.get("type") == "quote"]
+
+
+def _said_by(block, names):
+    """The speaker line is "name, a few words of context": the full name must be theirs."""
+    who = re.split(r"[,(|\u2013\u2014]| - ", _str((block or {}).get("speaker")))[0]
+    return pp.pawed_index._key(who) in names
+
+
+def highlights(p, read_article, limit=30):
+    """The pull quotes their episodes' articles attribute to this creator or guest."""
+    names = {pp.pawed_index._key(p[k]) for k in ("en", "he") if pp._full_name(p.get(k))}
+    if not names or all(a["role"] == "mentioned" for a in p["apps"]):
+        return []
+    out = []
+    for a in p["apps"][:100]:                                # the page lists no more than these
+        if len(out) >= limit:
+            break
+        try:
+            art = read_article(a["slug"])
+            he, en = _quote_blocks(art), _quote_blocks(art.get("en"))
+            paired = list(zip(he, en)) if len(he) == len(en) else [(b, None) for b in he] + [(None, b) for b in en]
+            mine = [(h or {}, e or {}) for h, e in paired if _said_by(h, names) or _said_by(e, names)]
+            vid = vidsum_render.reel_vid(art) if mine else ""
+        except Exception:                                    # one bad or missing article must not empty the page
+            continue
+        for h, e in mine:
+            if not _str(h.get("text") or e.get("text")):
+                continue
+            out.append({"text_he": _str(h.get("text")), "text_en": _str(e.get("text")), "speaker_he": _str(h.get("speaker")),
+                        "speaker_en": _str(e.get("speaker")), "ts": _str(h.get("ts") or e.get("ts")), "vid": vid, "slug": a["slug"],
+                        "kind": "yt" if vid else "rss", "title": a.get("title") or "", "title_en": a.get("title_en") or "",
+                        "date": a.get("date") or "", "show": a.get("show") or ""})
+    return out[:limit]
+
+
 # ------------------------------------------------------------------ quotes on request ---
 def quotes_for_person(slug):
     """Quotes for one person's newest appearances on air. Shares the pilot's lock, so neither overwrites the other's store."""

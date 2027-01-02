@@ -24,6 +24,9 @@ _EXTRA = """body.ltr{direction:ltr;text-align:left}
 button.chip{cursor:pointer}button.chip[aria-pressed=true]{background:var(--chip);color:var(--chiptext)}button.chip:disabled{opacity:.5;cursor:default}
 table{border-collapse:collapse;width:100%;font-size:.9rem}td,th{border-bottom:1px solid var(--line);padding:6px 8px;text-align:start}
 :root{--ink:#1c1b19;--muted:#6f6a61;--line:#e8dcae;--bg:#fdf6dd;--accent:#2c5f7c;--chip:#f3e8bd;--chiptext:#204a62;color-scheme:light}
+.pull{margin:0 0 12px;padding:12px 16px;background:#e9ddf3;border-inline-start:5px solid #5b2a86;color:#5b2a86}
+.pull q{display:block;quotes:none;font-family:Georgia,"Frank Ruhl Libre","David Libre",serif;font-style:italic;font-size:1.25rem;line-height:1.35;font-weight:700}
+.pull cite{display:block;margin-top:8px;font-size:.8rem}.pull a{color:#1d4ed8}.pull .from{display:block;margin-top:6px;font-size:.9rem;font-weight:700;color:#12295a}.pull small{color:var(--muted)}
 .ep{display:flex;min-height:150px;margin:0 0 12px;border-radius:10px;overflow:hidden;background:#12295a;color:#fff;text-decoration:none}
 .ep[hidden]{display:none}body.ltr .ep{flex-direction:row-reverse}.ep .txt{flex:1;min-width:0;padding:14px 18px}
 .ep img,.ep .noimg{width:32%;object-fit:cover;background:linear-gradient(135deg,#102844,#147b9b)}
@@ -50,6 +53,18 @@ def _play(m, second):
 
 def _section(title, inner):
     return "<section><h2>%s</h2>%s</section>" % (_e(title), inner) if inner else ""
+
+
+def _pull(q, lang):
+    """A highlighted statement, boxed as in the article, with the episode and its release date."""
+    he, other = lang == "he", "en" if lang == "he" else "he"
+    text = q.get("text_" + lang) or q.get("text_" + other) or ""
+    speaker = q.get("speaker_" + lang) or q.get("speaker_" + other) or ""
+    second = pp.seconds(q.get("ts"))
+    play = ' <a href="%s">▶ %s</a>' % (_e(_play(q, second or 0)), _e(q["ts"])) if second is not None else ""
+    title = (q.get("title") if he else q.get("title_en")) or q.get("title") or ""
+    return ('<blockquote class="pull"><q dir="auto">%s</q><cite dir="auto">%s%s</cite><a class="from" dir="auto" href="/vidsum/article/%s%s">%s</a><small>%s</small></blockquote>'
+            % (_e(text), _e(speaker), play, urllib.parse.quote(q["slug"]), "" if he else "?lang=en", _e(title), _e(q.get("date") or "")))
 
 
 MAX_APPS, MAX_WITH, MAX_ROWS = 100, 30, 500      # a name in thousands of episodes must still open
@@ -125,15 +140,10 @@ def render_person(p, quotes, reels, lang, slug="", cards=None, face=None):
     out = ['<div class="head">%s<div class="grow"><h1>%s</h1>%s<p class="muted">%s</p><p class="muted">%s</p></div></div>%s'
            '<p><button class="chip" disabled>%s</button> <button class="chip" disabled>%s</button></p>'
            % (face, _e(name), '<p class="muted">%s <small>(%s)</small></p>' % (_e(bio), t["auto"]) if bio else "", _e(counts), links, credit, t["share"], t["claim"])]
-    if slug:
-        out.append(_post("/api/vidsum/admin/people/quotes", {"slug": slug}, t["quotes"], t["working"]))
     out.append(_section(t["moments"], '<div class="grid">%s</div>' % "".join(
         '<div class="card"><a href="%s">▶ %s</a><p class="muted">%s</p></div>'
         % (_e(_play(r, r["start"])), _e(r["title_he"] if lang == "he" else r["title_en"]), _e(r["show"])) for r in reels) if reels else ""))
-    out.append(_section(t["words"], "".join(
-        '<div class="card"><p dir="auto">“%s”</p>%s<p class="muted">%s · <a href="%s">▶ %s %s</a></p></div>'
-        % (_e(q["text"]), '<p class="muted" dir="rtl">%s</p>' % _e(q["he"]) if q.get("he") else "", _e(q["show"]),
-           _e(_play(q, pp.seconds(q["ts"]) or 0)), t["play"], _e(q["ts"])) for q in quotes)))
+    out.append(_section(t["words"], "".join(_pull(q, lang) for q in quotes)))
     out.append(_section(t["about" if talks else "comes"], "".join('<span class="chip">%s</span> ' % _e(x) for x in topics)))
     chips = '<p><button class="chip" data-f="all" aria-pressed="true">%s %d</button> %s</p>' % (t["all"], len(roles), " ".join(
         '<button class="chip" data-f="%s" aria-pressed="false">%s %d</button>' % (r, t[r], roles.count(r)) for r in pp.ROLES if r in roles))

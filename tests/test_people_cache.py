@@ -110,7 +110,7 @@ class Build(Base):
         self.build()
         status, body = self.request("/person/dana-cohen")
         self.assertEqual(status, 200)
-        self.assertIn("Get quotes" if 'lang="en"' in body else "הפקת ציטוטים", body)
+        self.assertNotIn("/api/vidsum/admin/people/quotes", body)   # quotes come from the articles now
 
     def test_list_shows_on_air_first_and_at_most_500_rows_with_a_name_filter(self):
         mk = lambda n, role: {"slug": n, "en": n, "he": "", "apps": [{"role": role}]}

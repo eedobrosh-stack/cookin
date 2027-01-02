@@ -5636,7 +5636,8 @@ def _people_get(handler, path, qs):
                 p = pawed_people_backfill.visible_only(pawed_people_backfill.fill_with(slug), set(cards))
             if p:
                 view = dict(built["store"], quotes=store["quotes"], reels=store["reels"])
-                quotes, reels = pawed_people.person_media(p, view)
+                _, reels = pawed_people.person_media(p, view)
+                quotes = pawed_people_backfill.highlights(p, lambda s: pawed_people._read(ART_DIR, s))
                 reels += pawed_people_backfill.reels_of(p, view)
                 on_air = any(a["role"] != "mentioned" for a in p["apps"])
                 status, body = 200, pawed_people_page.render_person(p, quotes, reels, lang, slug=slug if on_air else "", cards=cards, face=face(p, cards))
