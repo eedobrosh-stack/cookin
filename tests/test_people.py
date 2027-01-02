@@ -45,9 +45,9 @@ def build(*eps, wd=None, counts=None, visible=None):
 
 
 class Identity(unittest.TestCase):
-    def test_same_name_unrelated_shows_is_two_pages(self):
+    def test_a_short_name_stays_within_its_show_but_a_full_one_does_not(self):
         out = build(ep("A", ("Dana Cohen", "guest")), ep("B", ("Dana Cohen", "guest")))
-        self.assertEqual(sorted(out), ["dana-cohen", "dana-cohen-2"])
+        self.assertEqual(sorted(out), ["dana-cohen"])
 
     def test_same_show_is_one_page_with_both_episodes_and_links_to_cohosts(self):
         out = build(ep("A", ("Dana Cohen", "creator"), ("Avi Levi", "creator")), ep("A", ("Dana Cohen", "creator")))

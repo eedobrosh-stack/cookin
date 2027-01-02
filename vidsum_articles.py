@@ -5616,18 +5616,22 @@ def _people_get(handler, path, qs):
                 store["counts"] = pawed_people.archive_counts(visible)
             status, body = 200, pawed_people_page.render_list(
                 built["people"] if built else {}, pawed_people.report(store, visible), pawed_people_backfill.compare(store, _article_index()),
-                q=(qs.get("q") or [""])[0].strip(), backfill=built["stats"] if built else {"pages": "building, ready a few minutes after a restart"})
+                q=(qs.get("q") or [""])[0].strip(), backfill=built["stats"] if built else {"pages": "building, ready a few minutes after a restart"},
+                cards={i.get("vid"): i for i in public_items()})
         elif not built:
             status, body = 200, pawed_people_page.render_building()
         else:
             slug = urllib.parse.unquote(path[len("/person/"):]).strip("/")
-            p = built["people"].get(slug)
+            p, cards = built["people"].get(slug), {}
             if p:
-                p = pawed_people_backfill.visible_only(pawed_people_backfill.fill_with(slug), {i.get("vid") for i in public_items()})
+                cards = {i.get("vid"): i for i in public_items()}
+                p = pawed_people_backfill.visible_only(pawed_people_backfill.fill_with(slug), set(cards))
             if p:
-                media = pawed_people.person_media(p, dict(built["store"], quotes=store["quotes"], reels=store["reels"]))
+                view = dict(built["store"], quotes=store["quotes"], reels=store["reels"])
+                quotes, reels = pawed_people.person_media(p, view)
+                reels += pawed_people_backfill.reels_of(p, view)
                 on_air = any(a["role"] != "mentioned" for a in p["apps"])
-                status, body = 200, pawed_people_page.render_person(p, *media, lang, slug=slug if on_air else "")
+                status, body = 200, pawed_people_page.render_person(p, quotes, reels, lang, slug=slug if on_air else "", cards=cards)
     data = body.encode("utf-8")
     handler.send_response(status)
     handler.send_header("Content-Type", "text/html; charset=utf-8")

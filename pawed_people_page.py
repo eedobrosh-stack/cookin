@@ -11,10 +11,10 @@ _TOPIC_EN = dict(zip(va.TOPICS, ["Politics", "Technology", "Economy", "Sport", "
 _T = {
     "en": {"creator": "Creator", "guest": "Guest", "mentioned": "Mentioned", "all": "All", "moments": "Best moments", "words": "In their words",
            "about": "Talks about", "apps": "Appearances", "with": "Appears with", "play": "play at", "share": "Share", "claim": "Claim or fix this page",
-           "auto": "Automatic summary", "quotes": "Get quotes", "mostly": "Talks mostly about", "comes": "Comes up in", "eps": "episodes", "photo": "Photo"},
+           "auto": "Automatic summary", "quotes": "Get quotes", "mostly": "Talks mostly about", "working": "Working. Reload in a few minutes", "comes": "Comes up in", "eps": "episodes", "photo": "Photo"},
     "he": {"creator": "יוצר/ת", "guest": "אורח/ת", "mentioned": "אזכור", "all": "הכול", "moments": "רגעים נבחרים", "words": "במילים שלהם",
            "about": "מדברים על", "apps": "הופעות", "with": "מופיעים יחד עם", "play": "נגנו מ", "share": "שיתוף", "claim": "זה העמוד שלכם? תקנו או בקשו הסרה",
-           "auto": "תקציר אוטומטי", "quotes": "הפקת ציטוטים", "mostly": "בעיקר על", "comes": "עולה בנושאים", "eps": "פרקים", "photo": "צילום"},
+           "auto": "תקציר אוטומטי", "quotes": "הפקת ציטוטים", "mostly": "בעיקר על", "working": "בעבודה. רעננו בעוד כמה דקות", "comes": "עולה בנושאים", "eps": "פרקים", "photo": "צילום"},
 }
 _EXTRA = """body.ltr{direction:ltr;text-align:left}
 .head{display:flex;gap:18px;flex-wrap:wrap;align-items:center}.face{width:84px;height:84px;border-radius:50%;object-fit:cover;background:var(--chip);color:var(--chiptext);display:flex;align-items:center;justify-content:center;font-size:1.5rem;font-weight:700}
@@ -22,7 +22,13 @@ _EXTRA = """body.ltr{direction:ltr;text-align:left}
 .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px}.card{border:1px solid var(--line);border-radius:10px;padding:12px 14px;margin:0 0 10px}
 .chip{display:inline-block;border:1px solid var(--line);border-radius:20px;padding:2px 12px;margin:0 0 6px;font-size:.85rem;background:none;color:inherit;font-family:inherit}
 button.chip{cursor:pointer}button.chip[aria-pressed=true]{background:var(--chip);color:var(--chiptext)}button.chip:disabled{opacity:.5;cursor:default}
-table{border-collapse:collapse;width:100%;font-size:.9rem}td,th{border-bottom:1px solid var(--line);padding:6px 8px;text-align:start}"""
+table{border-collapse:collapse;width:100%;font-size:.9rem}td,th{border-bottom:1px solid var(--line);padding:6px 8px;text-align:start}
+:root{--ink:#1c1b19;--muted:#6f6a61;--line:#e8dcae;--bg:#fdf6dd;--accent:#2c5f7c;--chip:#f3e8bd;--chiptext:#204a62;color-scheme:light}
+.ep{display:flex;min-height:150px;margin:0 0 12px;border-radius:10px;overflow:hidden;background:#12295a;color:#fff;text-decoration:none}
+.ep[hidden]{display:none}body.ltr .ep{flex-direction:row-reverse}.ep .txt{flex:1;min-width:0;padding:14px 18px}
+.ep img,.ep .noimg{width:32%;object-fit:cover;background:linear-gradient(135deg,#102844,#147b9b)}
+.ep b{display:block;font-size:1.15rem;line-height:1.35}.ep span{display:block;color:#dfe6f5;font-size:.92rem;margin:6px 0}.ep small{color:#b9c4dc}
+@media(max-width:560px){.ep,body.ltr .ep{flex-direction:column-reverse}.ep img,.ep .noimg{width:100%;aspect-ratio:16/9}}"""
 _FILTER_JS = """<script>document.querySelectorAll('[data-f]').forEach(function(b){b.onclick=function(){var f=b.getAttribute('data-f');
 document.querySelectorAll('[data-f]').forEach(function(x){x.setAttribute('aria-pressed',x===b)});
 document.querySelectorAll('[data-role]').forEach(function(c){c.hidden=f!=='all'&&c.getAttribute('data-role')!==f})}})</script>"""
@@ -49,8 +55,36 @@ def _section(title, inner):
 MAX_APPS, MAX_WITH, MAX_ROWS = 100, 30, 500      # a name in thousands of episodes must still open
 
 
-def _post(api, payload, label):
-    js = "this.disabled=true;fetch('%s',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(%s)})" % (api, json.dumps(payload))
+def flag(item):
+    """The flag of the show's country, as on the site's cards."""
+    cc = item.get("afc") or va._LANG_COUNTRY.get(item.get("lang") or "", "")
+    return "".join(chr(127397 + ord(x)) for x in cc.upper()) if len(cc) == 2 else ""
+
+
+def _creator_flag(p, cards):
+    seen = [f for f in (flag(cards.get(a.get("vid")) or {}) for a in p["apps"] if a["role"] == "creator") if f]
+    return max(seen, key=seen.count) + " " if seen else ""
+
+
+_PLATFORMS = {"youtube": "YouTube", "spotify": "Spotify", "apple": "Apple", "rss": "Podcast"}
+
+
+def _card(a, item, lang, t):
+    """One appearance, laid out like the article cards on the site."""
+    vid = a.get("vid") or ""
+    src = item.get("image") or ("https://i.ytimg.com/vi/%s/mqdefault.jpg" % vid if item.get("kind") != "rss" and len(vid) == 11 else "")
+    pic = '<img src="%s" alt="" loading="lazy">' % _e(src) if src.startswith("https://") else '<div class="noimg"></div>'
+    line = a.get("line_" + lang) or ""
+    meta = " · ".join(x for x in (t[a["role"]], flag(item), a.get("show"), a.get("date"),
+                                  next((_PLATFORMS[k] for k in _PLATFORMS if k in (item.get("pf") or {})), "")) if x)
+    return ('<a class="ep" data-role="%s" href="/vidsum/article/%s%s"><div class="txt"><b dir="auto">%s</b>%s<small>%s</small></div>%s</a>'
+            % (a["role"], urllib.parse.quote(a["slug"]), "" if lang == "he" else "?lang=en",
+               _e((a.get("title_en") if lang == "en" else "") or a["title"]), '<span dir="auto">%s</span>' % _e(line) if line else "", _e(meta), pic))
+
+
+def _post(api, payload, label, working):
+    js = "this.disabled=true;this.textContent=%s;fetch('%s',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(%s)})" % (
+        json.dumps(working), api, json.dumps(payload))
     return '<p><button class="chip" onclick="%s">%s</button></p>' % (_e(js), _e(label))
 
 
@@ -58,7 +92,7 @@ def render_building():
     return _doc("Creator pages", "<p>The pages are building. They are ready a few minutes after a restart; reload then.</p>", "en")
 
 
-def render_person(p, quotes, reels, lang, slug=""):
+def render_person(p, quotes, reels, lang, slug="", cards=None):
     t = _T[lang]
     name = p.get(lang) or p.get("en") or p.get("he")
     roles = [a["role"] for a in p["apps"]]
@@ -83,7 +117,7 @@ def render_person(p, quotes, reels, lang, slug=""):
            '<p><button class="chip" disabled>%s</button> <button class="chip" disabled>%s</button></p>'
            % (face, _e(name), '<p class="muted">%s <small>(%s)</small></p>' % (_e(bio), t["auto"]) if bio else "", _e(counts), links, credit, t["share"], t["claim"])]
     if slug:
-        out.append(_post("/api/vidsum/admin/people/quotes", {"slug": slug}, t["quotes"]))
+        out.append(_post("/api/vidsum/admin/people/quotes", {"slug": slug}, t["quotes"], t["working"]))
     out.append(_section(t["moments"], '<div class="grid">%s</div>' % "".join(
         '<div class="card"><a href="%s">▶ %s</a><p class="muted">%s</p></div>'
         % (_e(_play(r, r["start"])), _e(r["title_he"] if lang == "he" else r["title_en"]), _e(r["show"])) for r in reels) if reels else ""))
@@ -94,10 +128,7 @@ def render_person(p, quotes, reels, lang, slug=""):
     out.append(_section(t["about" if talks else "comes"], "".join('<span class="chip">%s</span> ' % _e(x) for x in topics)))
     chips = '<p><button class="chip" data-f="all" aria-pressed="true">%s %d</button> %s</p>' % (t["all"], len(roles), " ".join(
         '<button class="chip" data-f="%s" aria-pressed="false">%s %d</button>' % (r, t[r], roles.count(r)) for r in pp.ROLES if r in roles))
-    out.append(_section(t["apps"], chips + "".join(
-        '<div class="card" data-role="%s"><p class="muted"><span class="chip">%s</span> %s · %s</p><a href="/vidsum/article/%s%s">%s</a><p class="muted">%s</p></div>'
-        % (a["role"], t[a["role"]], _e(a["show"]), _e(a["date"]), urllib.parse.quote(a["slug"]), "" if lang == "he" else "?lang=en",
-           _e((a.get("title_en") if lang == "en" else "") or a["title"]), _e(a.get("line_" + lang) or "")) for a in p["apps"][:MAX_APPS])))
+    out.append(_section(t["apps"], chips + "".join(_card(a, (cards or {}).get(a.get("vid")) or {}, lang, t) for a in p["apps"][:MAX_APPS])))
     out.append(_section(t["with"], "".join(
         '<a class="chip" href="/person/%s?lang=%s">%s · %d %s</a> ' % (urllib.parse.quote(s), lang, _e(p["with_names"].get(s, {}).get(lang) or s), n, t["eps"])
         for s, n in sorted(p["with"].items(), key=lambda kv: -kv[1])[:MAX_WITH])))
@@ -108,11 +139,11 @@ def _table(values):
     return "<section><table>%s</table></section>" % "".join("<tr><th>%s</th><td>%s</td></tr>" % (_e(k.replace("_", " ")), _e(str(v))) for k, v in values.items())
 
 
-def render_list(people, rep, check=None, q="", backfill=None):
+def render_list(people, rep, check=None, q="", backfill=None, cards=None):
     want = q.casefold()
     people = {s: p for s, p in people.items() if not want or want in (p["en"] or "").casefold() or want in (p["he"] or "").casefold()}
-    rows = "".join('<tr><td><a href="/person/%s?lang=en">%s</a></td><td>%s</td><td>%d</td></tr>'
-                   % (urllib.parse.quote(s), _e(p["en"] or p["he"]), _e(", ".join(sorted({a["role"] for a in p["apps"]}))), len(p["apps"]))
+    rows = "".join('<tr><td><a href="/person/%s?lang=en">%s%s</a></td><td>%s</td><td>%d</td></tr>'
+                   % (urllib.parse.quote(s), _creator_flag(p, cards or {}), _e(p["en"] or p["he"]), _e(", ".join(sorted({a["role"] for a in p["apps"]}))), len(p["apps"]))
                    for s, p in sorted(people.items(), key=lambda kv: (all(a["role"] == "mentioned" for a in kv[1]["apps"]), -len(kv[1]["apps"])))[:MAX_ROWS])
     stats = ("<h2>All episodes</h2>" + _table(backfill) if backfill else "") + "<h2>Pilot</h2>" + _table(rep) + ("<h2>Index check</h2>" + _table(check) if check else "")
     search = '<form method="get"><input name="q" value="%s" placeholder="Name"> <button class="chip">Search</button></form>' % _e(q)

@@ -42,9 +42,9 @@ class Bar(unittest.TestCase):
         store = dict(pp.empty_store(), quotes={"v2": [{"key": "gili byman", "text": "q", "ts": "0:01"}]})
         self.assertEqual(len(pp.person_media(p, store)[0]), 1)
 
-    def test_one_hebrew_name_on_two_shows_stays_two_pages(self):
+    def test_one_hebrew_name_on_two_shows_is_one_page(self):
         out = build(ep("v1", "A", ("Gili Biman", "גילי בימן", "creator", {})), ep("v2", "B", ("Gili Byman", "גילי בימן", "creator", {})))
-        self.assertEqual(len(out), 2)
+        self.assertEqual(len(out), 1)
 
     def test_two_spellings_in_one_episode_are_one_appearance(self):
         out = build(ep("v1", "A", ("Gili Biman", "גילי בימן", "mentioned", {}), ("Gili Byman", "גילי בימן", "creator", {})))

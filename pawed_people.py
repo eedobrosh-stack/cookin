@@ -123,8 +123,8 @@ def _he_name(m):
 
 
 def build_people(episodes, visible, wikidata, archive_counts, with_links=True):
-    """{page slug: Person}. A Wikidata ID (for mentions, or people on air whose link confirms it) merges across shows;
-    otherwise spellings of one name, or of one Hebrew name, merge only within one show."""
+    """{page slug: Person}. One full name, or one Hebrew full name, is one person on every show; a shorter name stays within its show.
+    A Wikidata ID (for mentions, or people on air whose link confirms it) joins spellings too."""
     shows = {pawed_index._key(e.get("show")) for e in episodes.values()}
     kept = []
     for vid, e in sorted(episodes.items()):
@@ -137,19 +137,40 @@ def build_people(episodes, visible, wikidata, archive_counts, with_links=True):
                     or (k in shows and m.get("kind") != "person"):
                 continue
             kept.append((vid, e, m, k, pawed_index._key(e.get("show"))))
-    hebrew = {}
+    hebrew, anywhere = {}, {}
     for _, _, m, k, show in kept:
         if _he_name(m):
             hebrew.setdefault((show, k), _he_name(m))
+            anywhere.setdefault(k, set()).add(_he_name(m))
     groups = {}
     for vid, e, m, k, show in kept:
         match = wikidata.get(k) or {}
         qid = match.get("qid") if m["role"] == "mentioned" or _corroborated(m, match) else None
-        gid = ("qid", qid) if qid else ("show", show, hebrew.get((show, k)) or k)
+        he = hebrew.get((show, k)) or (next(iter(anywhere[k])) if len(anywhere.get(k, ())) == 1 else None)
+        full = he or _full_name(m.get("en") or m.get("he"))
+        gid = ("qid", qid) if qid else ("name", he or k) if full else ("show", show, k)
         g = groups.setdefault(gid, {"qid": qid, "items": {}})
         old = g["items"].get(vid)
         if not old or ROLES.index(m["role"]) < ROLES.index(old[2]["role"]):       # one appearance per episode, the strongest role
             g["items"][vid] = (vid, e, m, k)
+    named = {}
+    for gid, g in groups.items():
+        if gid[0] == "name":
+            for i in g["items"].values():
+                named.setdefault(i[3], gid)
+    for gid in [x for x in groups if x[0] == "qid"]:           # the same name matched on Wikidata and on air is one page
+        g = groups[gid]
+        target = next((named[i[3]] for i in g["items"].values() if i[3] in named), None)
+        if not target:
+            continue
+        t = groups[target]
+        if any(i[2]["role"] != "mentioned" for i in g["items"].values()):     # corroborated on air: the merged page may keep it
+            t["qid"] = g["qid"]
+        for vid, item in g["items"].items():
+            old = t["items"].get(vid)
+            if not old or ROLES.index(item[2]["role"]) < ROLES.index(old[2]["role"]):
+                t["items"][vid] = item
+        del groups[gid]
     people, by_vid = {}, {}
     for g in sorted(groups.values(), key=lambda g: (min(i[3] for i in g["items"].values()), min(g["items"]))):
         qid, items = g["qid"], list(g["items"].values())
@@ -168,7 +189,7 @@ def build_people(episodes, visible, wikidata, archive_counts, with_links=True):
         n = 2
         while slug in people:
             slug, n = "%s-%d" % (base, n), n + 1
-        wd = (wikidata.get(k) or {}) if qid else {}
+        wd = next((wikidata[x] for x in keys if (wikidata.get(x) or {}).get("qid") == qid), {}) if qid else {}
         apps = [{"vid": v, "slug": e.get("slug"), "show": e.get("show"), "date": e.get("date") or "", "title": e.get("title") or "", "title_en": e.get("title_en") or "", "topics": e.get("topics") or [], "role": m["role"],
                  "line_en": shown_line(m, "en"), "line_he": shown_line(m, "he")} for v, e, m, _ in items]
         apps.sort(key=lambda a: a["date"], reverse=True)

@@ -13,10 +13,9 @@ WD = {"dana cohen": {"qid": "Q1", "image": "https://upload.wikimedia.org/x.jpg",
 
 
 class Review(unittest.TestCase):
-    def test_c1_name_only_wikidata_match_never_merges_or_decorates_people_on_air(self):
+    def test_c1_name_only_wikidata_match_never_decorates_people_on_air(self):
         out = build(ep("A", ("Dana Cohen", "guest")), ep("B", ("Dana Cohen", "guest")), wd=WD)
-        self.assertEqual(len(out), 2)
-        self.assertEqual([(p["qid"], p["image"], p["links"]) for p in out.values()], [(None, "", {})] * 2)
+        self.assertEqual([(p["qid"], p["image"], p["links"]) for p in out.values()], [(None, "", {})])
 
     def test_c1_a_matching_link_in_the_description_corroborates(self):
         a, b = ep("A", ("Dana Cohen", "guest")), ep("B", ("Dana Cohen", "guest"))

@@ -10,6 +10,7 @@ import time
 
 import pawed_people as pp
 import vidsum_articles as va
+import vidsum_render
 
 ROLE = {"host": "creator", "guest": "guest", "mentioned": "mentioned"}
 WD_PATH = os.path.join(va.multiuser.DATA_DIR, "vidsum_people_wikidata.json")
@@ -194,6 +195,28 @@ def visible_only(p, vids):
     """The person without episodes taken down or made private since the last build; None when nothing is left."""
     apps = [a for a in p["apps"] if a["vid"] in vids]
     return dict(p, apps=apps) if apps else None
+
+
+def reels_of(p, store, limit=12):
+    """A creator's own moments, from the reels the episodes already have. Only creators: the index is too loose about guests."""
+    out, read = [], 0
+    for a in p["apps"]:
+        if a["role"] != "creator" or a["vid"] in store["reels"]:          # the pilot's reels come with person_media
+            continue
+        if len(out) >= limit or read >= 40:
+            break
+        read += 1
+        try:
+            art = pp._read(va.ART_DIR, a["slug"])
+            if not vidsum_render.reel_media(art):
+                continue
+            e = store["episodes"].get(a["vid"]) or {}
+            mine = [r for r in pp.reels_for(art.get("gems"), e.get("mentions") or []) if r["key"] in p["keys"]]
+        except Exception:
+            continue
+        vid = vidsum_render.reel_vid(art)
+        out += [dict(r, vid=vid, slug=a["slug"], show=a["show"], kind="yt" if vid else "rss") for r in mine]
+    return out[:limit]
 
 
 def fill_with(slug):
