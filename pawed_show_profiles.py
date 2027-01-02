@@ -1,6 +1,7 @@
 """Art and social accounts a show publishes about itself: its feed, its website or its YouTube channel. Raw findings are
 stored per source; whose account each one is gets decided when a creator page is rendered."""
 import html
+import http.client
 import ipaddress
 import json
 import os
@@ -17,6 +18,7 @@ import ytserver
 
 PATH = os.path.join(va.multiuser.DATA_DIR, "vidsum_show_profiles.json")
 MAX_PAGE = 1_500_000
+MAX_HEAD = 200_000                     # the show's own details; other people's text is never scanned further
 FRESH_S, RETRY_S = 7 * 86400, 86400
 SITES = {"x.com": "x", "twitter.com": "x", "instagram.com": "instagram", "linkedin.com": "linkedin", "facebook.com": "facebook",
          "tiktok.com": "tiktok", "youtube.com": "youtube"}
@@ -24,7 +26,15 @@ NAMES = {"x": "X", "instagram": "Instagram", "linkedin": "LinkedIn", "facebook":
 _NOT_PROFILES = {"share", "sharer", "sharer.php", "intent", "home", "search", "hashtag", "embed", "embed.js", "watch", "playlist", "reel", "reels", "p",
                  "tv", "stories", "explore", "company", "school", "posts", "groups", "events", "pages", "tr", "plugins", "dialog", "profile.php", "shorts", "results", "i", "privacy", "tos"}
 _PLATFORMS = ("podbean", "spotify", "apple", "anchor", "libsyn", "buzzsprout", "simplecast", "megaphone", "omny", "omnycontent", "transistor",
-              "spreaker", "acast", "captivate", "redcircle", "soundcloud", "substack", "linktr", "google", "youtube", "wordpress", "wixsite")
+              "spreaker", "acast", "patreon", "iheart", "art19", "audioboom", "captivate", "redcircle", "soundcloud", "substack", "linktr", "google", "youtube", "wordpress", "wixsite")
+
+
+def _split(url):
+    """urlsplit that answers "nothing here" for a broken address: show sites are full of them."""
+    try:
+        return urllib.parse.urlsplit(url)
+    except ValueError:
+        return urllib.parse.urlsplit("")
 
 
 def _letters(s):
@@ -33,7 +43,7 @@ def _letters(s):
 
 def profile(url):
     """(site, handle, clean address) for a profile address; None for posts, reels, share buttons and everything else."""
-    u = urllib.parse.urlsplit((url or "").strip().rstrip(".,;:!"))
+    u = _split((url or "").strip().rstrip(".,;:!"))
     host = (u.hostname or "").lower()
     host = host[4:] if host.startswith("www.") else host
     site = SITES.get(host)
@@ -57,7 +67,7 @@ def profile(url):
 
 def public_url(url):
     """Feeds and show sites are other people's text: never let them point the server at itself or its network."""
-    u = urllib.parse.urlsplit(url or "")
+    u = _split(url or "")
     if u.scheme not in ("http", "https") or not u.hostname:
         return False
     try:
@@ -74,8 +84,35 @@ class _Guard(urllib.request.HTTPRedirectHandler):
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
+def _public_socket(*a, **kw):
+    """Check the address really connected to: a name can answer differently the second time it is looked up."""
+    sock = socket.create_connection(*a, **kw)
+    if not ipaddress.ip_address(sock.getpeername()[0].split("%")[0]).is_global:
+        sock.close()
+        raise OSError("connected to a non-public address")
+    return sock
+
+
+def _guarded(base):
+    class Conn(base):
+        def __init__(self, *a, **kw):
+            super().__init__(*a, **kw)
+            self._create_connection = _public_socket
+    return Conn
+
+
+class _HTTP(urllib.request.HTTPHandler):
+    def http_open(self, req):
+        return self.do_open(_guarded(http.client.HTTPConnection), req)
+
+
+class _HTTPS(urllib.request.HTTPSHandler):
+    def https_open(self, req):
+        return self.do_open(_guarded(http.client.HTTPSConnection), req)
+
+
 def _fetch(url):
-    opener = urllib.request.build_opener(_Guard)
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _Guard, _HTTP, _HTTPS)
     with opener.open(urllib.request.Request(url, headers=vidsum_feeds.UA), timeout=20) as r:
         return r.read(MAX_PAGE).decode(r.headers.get_content_charset() or "utf-8", "replace")
 
@@ -97,7 +134,7 @@ def _urls(text):
 
 def _domain(url):
     """The name part of a show's own website; "" for hosting platforms."""
-    labels = (urllib.parse.urlsplit(url or "").hostname or "").lower().split(".")
+    labels = (_split(url or "").hostname or "").lower().split(".")
     labels = labels[1:] if labels[:1] == ["www"] else labels
     if len(labels) < 2 or any(x in _PLATFORMS for x in labels[:-1]):
         return ""
@@ -105,8 +142,9 @@ def _domain(url):
 
 
 def _tag(head, name):
-    m = re.search(r"<%s(?:\s[^>]*)?>(.*?)</%s>" % (name, name), head, re.S)
-    return html.unescape(re.sub(r"<!\[CDATA\[|\]\]>", "", m.group(1))).strip() if m else ""
+    opening = re.search(r"<%s(?:\s[^<>]*)?>" % name, head)             # find, not a lazy regex: unclosed tags must cost nothing
+    end = head.find("</%s>" % name, opening.end()) if opening else -1
+    return html.unescape(re.sub(r"<!\[CDATA\[|\]\]>", "", head[opening.end():end])).strip() if end >= 0 else ""
 
 
 def collect(ch, fetch=_fetch, yt=_yt):
@@ -121,24 +159,26 @@ def collect(ch, fetch=_fetch, yt=_yt):
         return {"art": "", "avatar": avatar, "site": "", "urls": _urls(sn.get("description")), "email": ""}
     if not public_url(ch.get("feed_url")):
         raise OSError("not a public feed address")
-    head = fetch(ch["feed_url"]).split("<item", 1)[0]              # the show's own details come before the episodes
+    head = fetch(ch["feed_url"]).split("<item", 1)[0][:MAX_HEAD]              # the show's own details come before the episodes
     if "<channel" not in head:
         raise ValueError("not a podcast feed")
-    art = re.search(r"<itunes:image[^>]*\bhref=[\"']([^\"']+)", head)
+    art = re.search(r"<itunes:image\b[^<>]{0,500}?\bhref=[\"']([^\"']+)", head)
     site = _tag(head, "link")
     urls = _urls(_tag(head, "description") + " " + _tag(head, "itunes:summary"))
     if profile(site):
         urls.append(profile(site)[2])
         site = ""
-    if site and public_url(site):
+    failed = False
+    if site:
         try:
+            if not public_url(site):
+                raise OSError("website address did not resolve")
             urls += [u for u in _urls(fetch(site)) if u not in urls]
         except Exception as e:                                     # the website is a bonus; the feed already answered
             va.log(f"show site {ch.get('name', '')[:40]}: {e.__class__.__name__}")
-    else:
-        site = ""
+            failed = True
     return {"art": html.unescape(art.group(1)) if art else ch.get("image") or "", "avatar": "", "site": site, "urls": urls,
-            "email": _tag(head, "itunes:email")}
+            "email": _tag(head, "itunes:email"), **({"site_failed": True} if failed else {})}
 
 
 def load():
@@ -165,7 +205,11 @@ def refresh_some(n, channels, fetch=_fetch, yt=_yt, pause=2.0):
         if not cid or cid.startswith("pending-") or time.time() - (store.get(cid) or {}).get("tried", 0) < FRESH_S:
             continue
         try:
-            store[cid] = dict(collect(ch, fetch=fetch, yt=yt), tried=time.time())
+            got, old = collect(ch, fetch=fetch, yt=yt), store.get(cid) or {}
+            if got.pop("site_failed", False):                      # keep what the website gave before, try it again in a day
+                got["urls"] += [u for u in old.get("urls") or [] if u not in got["urls"]]
+                got["tried"] = time.time() - FRESH_S + RETRY_S
+            store[cid] = dict({"tried": time.time()}, **got)
         except Exception as e:
             va.log(f"show profile {ch.get('name', '')[:40]}: {e.__class__.__name__}: {str(e)[:60]}")
             store[cid] = dict(store.get(cid) or {}, tried=time.time() - FRESH_S + RETRY_S)
@@ -177,12 +221,12 @@ def refresh_some(n, channels, fetch=_fetch, yt=_yt, pause=2.0):
 
 def _owner(handle, person, show, site):
     h, words = _letters(handle), [w for w in (_letters(w) for w in (person or "").split()) if w]
-    if len(words) > 1 and (words[0] + words[-1] in h or words[-1] + words[0] in h or (len(words[-1]) >= 5 and words[-1] in h)):
-        return "person"
+    if len(words) > 1 and (words[0] + words[-1] in h or words[-1] + words[0] in h or h.startswith(words[0][0] + words[-1])):
+        return "person"                                            # a surname alone is a relative, a guest or a stranger
     if _domain(site) and h == _letters(_domain(site)):
         return "show"
     name = _letters(re.sub(r"\b(the|podcast|show)\b", " ", (show or "").casefold()))
-    if len(name) >= 5 and len(h) >= 5 and (name in h or h in name):
+    if len(name) >= 5 and name in h:                              # "@science" is not the account of "Science Vs"
         return "show"
     return None
 
@@ -191,7 +235,7 @@ def _address(url):
     p = profile(url)
     if p:
         return p[2].casefold()
-    u = urllib.parse.urlsplit(url or "")
+    u = _split(url or "")
     return ((u.hostname or "").lower().removeprefix("www.") + u.path.rstrip("/")).casefold()
 
 
@@ -205,8 +249,8 @@ def for_person(p, source_ids, channels, store, wd):
     for sid in sources:
         d, show = store[sid], (channels.get(sid) or {}).get("name") or ""
         site = d.get("site") or ""
-        published.update(_address(u) for u in d.get("urls", []) + [site] if u)
-        for url in d.get("urls", []):
+        published.update(_address(u) for u in (d.get("urls") or []) + [site] if u)
+        for url in d.get("urls") or []:
             found = profile(url)
             owner = found and _owner(found[1], p.get("en"), show, site)
             if owner == "person":

@@ -1,4 +1,6 @@
 import json
+import socket
+import time
 import unittest
 from unittest import mock
 
@@ -6,7 +8,7 @@ import helpers  # noqa: F401
 import pawed_people_page as page
 import pawed_show_profiles as sp
 
-HOME = ('<a href="https://www.linkedin.com/in/profgalloway/">me</a><a href="https://twitter.com/profgmedia">show</a>'
+HOME = ('<a href="https://www.linkedin.com/in/scottgalloway/">me</a><a href="https://twitter.com/profgmedia">show</a>'
         '<a href="https://twitter.com/somefriend">friend</a><a href="https://www.instagram.com/reel/DhCfLC/">reel</a>'
         '<a href="https://twitter.com/share?url=x">share</a>')
 FEED = ('<?xml version="1.0"?><rss xmlns:itunes="http://www.itunes.com/dtds/podcast-1.0.dtd"><channel><title>Prof G Pod</title>'
@@ -45,7 +47,7 @@ class Profiles(unittest.TestCase):
         got = sp.for_person(person(), ["rss:1"], {"rss:1": CH}, data(), {})
         self.assertEqual((got["image"], got["caption"], got["email"]), ("https://img.example/art.jpg", "Prof G Pod", "a@b.co"))
         labels = dict((u, l) for l, u in got["links"])
-        self.assertEqual(labels["https://www.linkedin.com/in/profgalloway"], "LinkedIn")
+        self.assertEqual(labels["https://www.linkedin.com/in/scottgalloway"], "LinkedIn")
         self.assertEqual(labels["https://x.com/profgmedia"], "X (Prof G Pod)")
         self.assertEqual(labels["https://www.instagram.com/profgpod"], "Instagram (Prof G Pod)")
         self.assertEqual(labels["https://profgmedia.com/"], "Web (Prof G Pod)")
@@ -56,7 +58,7 @@ class Profiles(unittest.TestCase):
         self.assertEqual((got["image"], got["links"], got["email"]), ("", [], ""))
 
     def test_a_wikidata_photo_needs_the_show_to_confirm_it(self):
-        wd = {"scott galloway": {"qid": "Q1", "image": "https://upload.wikimedia.org/s.jpg", "image_credit": "A, CC", "links": {"linkedin": "https://www.linkedin.com/in/profgalloway"}}}
+        wd = {"scott galloway": {"qid": "Q1", "image": "https://upload.wikimedia.org/s.jpg", "image_credit": "A, CC", "links": {"linkedin": "https://www.linkedin.com/in/scottgalloway"}}}
         got = sp.for_person(person(), ["rss:1"], {"rss:1": CH}, data(), wd)
         self.assertEqual((got["image"], got["credit"]), ("https://upload.wikimedia.org/s.jpg", "A, CC"))
         wd["scott galloway"]["links"] = {"x": "https://x.com/namesake"}
@@ -75,6 +77,58 @@ class Profiles(unittest.TestCase):
             self.assertEqual(sp.refresh_some(5, [CH], fetch=boom, pause=0), 1)
             self.assertEqual(sp.load()["rss:1"]["art"], "https://img.example/old.jpg")
             self.assertEqual(sp.refresh_some(5, [CH], fetch=boom, pause=0), 0)      # tried: not again right away
+
+
+def feed(link="", desc=""):
+    return "<rss><channel><link>%s</link><description>%s</description></channel></rss>" % (link, desc)
+
+
+class Hostile(unittest.TestCase):
+    def collect(self, pages):
+        with mock.patch("pawed_show_profiles.public_url", return_value=True):
+            return sp.collect(CH, fetch=lambda u: pages[u])
+
+    def test_a_feed_full_of_unclosed_tags_is_read_in_no_time(self):
+        head = "<rss><channel>" + "<link>" * 15000 + "<itunes:image " * 15000
+        began = time.time()
+        self.collect({"https://feeds.example/p.xml": head})
+        self.assertLess(time.time() - began, 2)
+
+    def test_a_website_that_fails_keeps_the_links_it_gave_before(self):
+        def only_feed(url):
+            if url == CH["feed_url"]:
+                return feed("https://nighttalk.example/", "https://x.com/fresh")
+            raise OSError("down")
+        sp.save({"rss:1": {"urls": ["https://x.com/old"], "site": "https://nighttalk.example/", "tried": 0}})
+        with mock.patch("pawed_show_profiles.public_url", return_value=True):
+            sp.refresh_some(1, [CH], fetch=only_feed, pause=0)
+        got = sp.load()["rss:1"]
+        self.assertEqual((sorted(got["urls"]), got["site"]), (["https://x.com/fresh", "https://x.com/old"], "https://nighttalk.example/"))
+        self.assertLess(got["tried"], time.time() - 5 * 86400)       # tried again in a day, not in a week
+
+    def test_one_broken_address_does_not_lose_the_others(self):
+        got = self.collect({"https://feeds.example/p.xml": feed("https://nighttalk.example/", "see https://[a-z"),
+                            "https://nighttalk.example/": 'var r="https://[a-z]+";<a href="https://x.com/nighttalk">x</a>'})
+        self.assertEqual(got["urls"], ["https://x.com/nighttalk"])
+
+    def test_a_shared_surname_is_not_the_same_person(self):
+        for handle, name in (("SamHarrisOrg", "Dana Harris"), ("smithsonian", "Will Smith"), ("bigjohnson", "Boris Johnson")):
+            self.assertIsNone(sp._owner(handle, name, "Night Talk", ""), handle)
+        for handle in ("scottgalloway", "galloway_scott", "sgalloway"):
+            self.assertEqual(sp._owner(handle, "Scott Galloway", "Night Talk", ""), "person", handle)
+
+    def test_a_platforms_own_account_or_a_generic_word_is_not_the_shows(self):
+        for host in ("patreon", "iheart", "art19", "audioboom"):
+            self.assertIsNone(sp._owner(host, "Dana Cohen", "Night Talk", "https://www.%s.com/nighttalk" % host), host)
+        self.assertIsNone(sp._owner("science", "Dana Cohen", "Science Vs", ""))
+        self.assertIsNone(sp._owner("business", "Dana Cohen", "Business Wars", ""))
+        self.assertEqual(sp._owner("nighttalkfm", "Dana Cohen", "Night Talk", ""), "show")
+
+    def test_an_address_that_turns_private_after_the_check_is_refused_at_connect(self):
+        server = socket.create_server(("127.0.0.1", 0))
+        self.addCleanup(server.close)
+        with mock.patch("pawed_show_profiles.public_url", return_value=True), self.assertRaisesRegex(OSError, "non-public"):
+            sp._fetch("http://127.0.0.1:%d/" % server.getsockname()[1])
 
 
 class Pages(unittest.TestCase):
