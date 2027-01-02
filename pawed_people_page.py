@@ -89,12 +89,16 @@ def render_person(p, quotes, reels, lang):
     return _doc(name, "".join(out) + _FILTER_JS, lang)
 
 
-def render_list(people, rep):
+def _table(values):
+    return "<section><table>%s</table></section>" % "".join("<tr><th>%s</th><td>%s</td></tr>" % (_e(k.replace("_", " ")), _e(str(v))) for k, v in values.items())
+
+
+def render_list(people, rep, check=None):
     rows = "".join('<tr><td><a href="/person/%s?lang=en">%s</a></td><td>%s</td><td>%d</td></tr>'
                    % (urllib.parse.quote(s), _e(p["en"] or p["he"]), _e(", ".join(sorted({a["role"] for a in p["apps"]}))), len(p["apps"]))
                    for s, p in sorted(people.items(), key=lambda kv: (all(a["role"] == "mentioned" for a in kv[1]["apps"]), -len(kv[1]["apps"]))))
-    stats = "".join("<tr><th>%s</th><td>%s</td></tr>" % (_e(k.replace("_", " ")), _e(str(v))) for k, v in rep.items())
-    body = ('<h1>Creator pages pilot</h1><section><table>%s</table></section>'
+    stats = _table(rep) + ("<h2>Index check</h2>" + _table(check) if check else "")
+    body = ('<h1>Creator pages pilot</h1>%s'
             '<p><button class="chip" onclick="this.disabled=true;fetch(\'/api/vidsum/admin/people/pilot\',{method:\'POST\',headers:{\'Content-Type\':\'application/json\'},body:\'{}\'}).then(function(){location.reload()})">Run or resume the pilot</button></p>'
             '<section><table><tr><th>Person</th><th>Roles</th><th>Episodes</th></tr>%s</table></section>') % (stats, rows)
     return _doc("Creator pages pilot", body, "en")

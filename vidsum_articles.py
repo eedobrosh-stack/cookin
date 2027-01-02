@@ -5611,7 +5611,9 @@ def _people_get(handler, path, qs):
             store["counts"] = pawed_people.archive_counts(visible)
         people = pawed_people.pages(store, visible)
         if path.startswith("/vidsum/people"):
-            status, body = 200, pawed_people_page.render_list(people, pawed_people.report(store, visible))
+            import pawed_people_backfill
+            check = pawed_people_backfill.compare(store, _article_index())
+            status, body = 200, pawed_people_page.render_list(people, pawed_people.report(store, visible), check)
         else:
             p = people.get(urllib.parse.unquote(path[len("/person/"):]).strip("/"))
             if p:
