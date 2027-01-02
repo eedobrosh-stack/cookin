@@ -26,6 +26,9 @@ def person(name="Scott Galloway", role="creator"):
             "apps": [{"role": role, "vid": "v1", "slug": "s", "show": "Prof G Pod", "title": "Ep", "date": ""}]}
 
 
+person_ = person
+
+
 def data():
     with mock.patch("pawed_show_profiles.public_url", return_value=True):
         return {"rss:1": sp.collect(CH, fetch=pages)}
@@ -123,6 +126,19 @@ class Hostile(unittest.TestCase):
         self.assertIsNone(sp._owner("science", "Dana Cohen", "Science Vs", ""))
         self.assertIsNone(sp._owner("business", "Dana Cohen", "Business Wars", ""))
         self.assertEqual(sp._owner("nighttalkfm", "Dana Cohen", "Night Talk", ""), "show")
+
+    def test_a_networks_accounts_are_not_the_shows(self):
+        def links(show, site, handle, person="Megyn Kelly", extra=()):
+            store = {"rss:1": {"site": site, "urls": ["https://x.com/" + handle]}}
+            store.update({k: {"site": site, "urls": []} for k in extra})
+            return [u for _, u in sp.for_person(dict(person_(person), keys=[]), ["rss:1"], {"rss:1": {"name": show}}, store, {})["links"]]
+        self.assertEqual(links("The Megyn Kelly Show", "https://www.siriusxm.com", "siriusxm"), [])
+        self.assertEqual(links("Les Grosses Têtes", "https://www.rtl.fr/emission/les-grosses-tetes", "RTL", "Laurent Ruquier"), [])
+        self.assertEqual(len(links("The Daily Beast Podcast", "https://www.thedailybeast.com/", "thedailybeast", "Joanna Coles")), 2)
+        self.assertEqual(len(links("The Prof G Pod with Scott Galloway", "https://profgmedia.com/", "profgmedia", "Scott Galloway")), 2)
+        # a show named in Hebrew cannot be compared with a Latin address: kept unless other shows use the same website
+        self.assertEqual(len(links("עושים היסטוריה", "https://www.osimhistoria.com/x", "osimhistoria", "Ran Levi")), 2)
+        self.assertEqual(links("עושים היסטוריה", "https://www.kan.org.il/x", "kan", "Ran Levi", extra=("rss:2",)), [])
 
     def test_an_address_that_turns_private_after_the_check_is_refused_at_connect(self):
         server = socket.create_server(("127.0.0.1", 0))

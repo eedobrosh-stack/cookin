@@ -9,6 +9,7 @@ import re
 import socket
 import threading
 import time
+import unicodedata
 import urllib.parse
 import urllib.request
 
@@ -219,6 +220,25 @@ def refresh_some(n, channels, fetch=_fetch, yt=_yt, pause=2.0):
     return done
 
 
+_COMMON = {"the", "podcast", "show", "with", "news", "daily", "talk", "radio", "live", "media", "from", "your"}
+
+
+def _words_of(text):
+    plain = unicodedata.normalize("NFKD", (text or "").casefold()).encode("ascii", "ignore").decode()
+    return {w for w in re.findall(r"[a-z0-9]{4,}", plain) if w not in _COMMON}
+
+
+def _own_site(site, show, person, sites):
+    """Is this website the show's, or a network's (siriusxm.com, rtl.fr)? sites: the website of every source."""
+    domain = _letters(_domain(site))
+    if not domain:
+        return ""
+    words = _words_of(show)
+    if words:
+        return site if any(w in domain for w in words | _words_of(person)) else ""
+    return site if sum(_letters(_domain(x)) == domain for x in sites) < 2 else ""     # nothing to compare: shared means network
+
+
 def _owner(handle, person, show, site):
     h, words = _letters(handle), [w for w in (_letters(w) for w in (person or "").split()) if w]
     if len(words) > 1 and (words[0] + words[-1] in h or words[-1] + words[0] in h or h.startswith(words[0][0] + words[-1])):
@@ -246,10 +266,12 @@ def for_person(p, source_ids, channels, store, wd):
         return out
     sources = sorted(dict.fromkeys(s for s in source_ids if s in store), key=lambda s: -source_ids.count(s))
     published, mine, theirs = set(), [], []
+    sites = [(d or {}).get("site") or "" for d in store.values()]
     for sid in sources:
         d, show = store[sid], (channels.get(sid) or {}).get("name") or ""
         site = d.get("site") or ""
         published.update(_address(u) for u in (d.get("urls") or []) + [site] if u)
+        site = _own_site(site, show, p.get("en"), sites)
         for url in d.get("urls") or []:
             found = profile(url)
             owner = found and _owner(found[1], p.get("en"), show, site)
@@ -257,7 +279,7 @@ def for_person(p, source_ids, channels, store, wd):
                 mine.append((NAMES[found[0]], found[2]))
             elif owner == "show":
                 theirs.append(("%s (%s)" % (NAMES[found[0]], show), found[2]))
-        if _domain(site):
+        if site:
             theirs.append(("Web (%s)" % show, site))
         out["email"] = out["email"] or d.get("email") or ""
     seen = set()
