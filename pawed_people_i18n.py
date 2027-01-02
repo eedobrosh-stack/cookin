@@ -1,4 +1,6 @@
 """Words of the creator pages in every UI language, and which language a page opens in. Only the profile pages use these."""
+import re
+
 import pawed_i18n
 
 KEYS = ("creator", "guest", "mentioned", "all", "moments", "words", "about", "apps", "with", "share", "claim", "auto", "mostly",
@@ -33,7 +35,7 @@ def topic(he_name, english, lang):
 def profile_lang(p, cards):
     """The language of the shows they make; for others, of the episodes they were on."""
     for keep in (lambda a: a["role"] == "creator", lambda a: a["role"] != "mentioned", lambda a: True):
-        seen = [((cards.get(a.get("vid")) or {}).get("lang") or "")[:2] for a in p["apps"] if keep(a)]
+        seen = [re.split("[-_]", ((cards.get(a.get("vid")) or {}).get("lang") or "").lower())[0] for a in p["apps"] if keep(a)]
         seen = ["he" if x == "iw" else x for x in seen if x]
         if seen:
             top = max(seen, key=seen.count)
@@ -49,8 +51,11 @@ def native_name(p, lang, quotes, labels):
         return p.get("en") or ""
     if labels.get(lang):
         return labels[lang]
-    for q in quotes:                                             # the edition's own speaker line
-        name = (q.get("speaker_" + lang) or "").split(",")[0].split("、")[0].split("，")[0].strip()
+    names = []
+    for q in quotes:                                             # the edition's own speaker line, the most usual spelling
+        name = re.split(r"[,(\u3001\uff0c\uff08\u2013\u2014]| - ", q.get("speaker_" + lang) or "")[0].strip()
         if q.get("edition") and name and not any("a" <= c.lower() <= "z" for c in name) and len(name) <= 30:
-            return name
+            names.append(name)
+    if names:
+        return max(names, key=names.count)
     return ""

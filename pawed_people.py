@@ -191,7 +191,7 @@ def build_people(episodes, visible, wikidata, archive_counts, with_links=True):
             slug, n = "%s-%d" % (base, n), n + 1
         wd = next((wikidata[x] for x in keys if (wikidata.get(x) or {}).get("qid") == qid), {}) if qid else {}
         apps = [{"vid": v, "slug": e.get("slug"), "show": e.get("show"), "date": e.get("date") or "", "title": e.get("title") or "", "title_en": e.get("title_en") or "", "topics": e.get("topics") or [], "role": m["role"],
-                 "line_en": shown_line(m, "en"), "line_he": shown_line(m, "he")} for v, e, m, _ in items]
+                 "summary": bool(m.get("summary")) and shown_line(m, "en") == (m.get("line_en") or ""), "line_en": shown_line(m, "en"), "line_he": shown_line(m, "he")} for v, e, m, _ in items]
         apps.sort(key=lambda a: a["date"], reverse=True)
         photo = wd if on_air else {}          # a name match can be a namesake: no face on someone who was only talked about
         people[slug] = {"slug": slug, "key": k, "keys": keys, "en": en, "he": he, "qid": qid, "image": photo.get("image") or "", "image_credit": photo.get("image_credit") or "",

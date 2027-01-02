@@ -63,7 +63,7 @@ def index_episodes(articles, items):
             if not isinstance(p, dict) or not (_str(p.get("en")) or _str(p.get("he"))):
                 continue
             m = {"kind": "person", "en": _str(p.get("en")), "he": _str(p.get("he")), "role": ROLE.get(p.get("role"), "mentioned"), "sure": True,
-                 "line_en": en.get("standfirst") or "", "line_he": a.get("standfirst") or ""}
+                 "line_en": en.get("standfirst") or "", "line_he": a.get("standfirst") or "", "summary": True}
             if m["role"] == "guest":              # the index sometimes calls the episode's subject its guest: no summary on their page
                 m.update(sensitive=True, line_en="", line_he="")
             mentions.append(m)
@@ -258,10 +258,42 @@ def _quote_blocks(art):
     return [b for b in blocks or [] if isinstance(b, dict) and b.get("type") == "quote"]
 
 
+def _speaker(block):
+    """The name part of a speaker line ("name, a few words of context")."""
+    return re.split(r"[,(|\u3001\uff0c\uff08\u2013\u2014]| - ", _str((block or {}).get("speaker")))[0].strip()
+
+
 def _said_by(block, names):
-    """The speaker line is "name, a few words of context": the full name must be theirs."""
-    who = re.split(r"[,(|\u2013\u2014]| - ", _str((block or {}).get("speaker")))[0]
-    return pp.pawed_index._key(who) in names
+    return pp.pawed_index._key(_speaker(block)) in names
+
+
+def _at(block, blocks):
+    """The one quote in `blocks` from the same moment. Editions are written separately, so position proves nothing."""
+    when = pp.seconds((block or {}).get("ts"))
+    near = [b for b in blocks if when is not None and pp.seconds(b.get("ts")) is not None and abs(pp.seconds(b.get("ts")) - when) <= 2]
+    return near[0] if len(near) == 1 else None
+
+
+def _paired(he, en, names):
+    """(Hebrew, English) for each quote of theirs; each side only if its own speaker line names them."""
+    mine_he, mine_en = [b for b in he if _said_by(b, names)], [b for b in en if _said_by(b, names)]
+    out, used = [], set()
+    for h in mine_he:
+        e = _at(h, mine_en)
+        e = e if e is not None and _at(e, mine_he) is h else None
+        used.add(id(e))
+        out.append((h, e or {}))
+    return out + [({}, e) for e in mine_en if id(e) not in used]
+
+
+def _edition(h, e, own, names):
+    """The same quote in another edition: same moment, and a speaker line in Latin letters must still be theirs."""
+    b = _at(e or h, [x for x in own if _said_by(x, names)])
+    if b is None:                                            # a speaker line in another script cannot be checked: only if it is alone
+        b = _at(e or h, own)
+        if b is not None and any("a" <= c <= "z" for c in _speaker(b).lower()):
+            b = None
+    return b if b is not None and _str(b.get("text")) else None
 
 
 def highlights(p, read_article, limit=30, lang=""):
@@ -275,9 +307,7 @@ def highlights(p, read_article, limit=30, lang=""):
             break
         try:
             art = read_article(a["slug"])
-            he, en = _quote_blocks(art), _quote_blocks(art.get("en"))
-            paired = list(zip(he, en)) if len(he) == len(en) else [(b, None) for b in he] + [(None, b) for b in en]
-            mine = [(h or {}, e or {}) for h, e in paired if _said_by(h, names) or _said_by(e, names)]
+            mine = _paired(_quote_blocks(art), _quote_blocks(art.get("en")), names)
             vid = vidsum_render.reel_vid(art) if mine else ""
             own = _quote_blocks((art.get("tr") or {}).get(lang)) if mine and lang not in ("", "he", "en") else []
         except Exception:                                    # one bad or missing article must not empty the page
@@ -289,9 +319,9 @@ def highlights(p, read_article, limit=30, lang=""):
                         "speaker_en": _str(e.get("speaker")), "ts": _str(h.get("ts") or e.get("ts")), "vid": vid, "slug": a["slug"],
                         "kind": "yt" if vid else "rss", "title": a.get("title") or "", "title_en": a.get("title_en") or "",
                         "date": a.get("date") or "", "show": a.get("show") or ""})
-            n = next((i for i, b in enumerate(he) if b is h), -1)            # editions keep the Hebrew block order
-            if len(own) == len(he) and n >= 0 and _str(own[n].get("text")):
-                out[-1].update({"text_" + lang: _str(own[n]["text"]), "speaker_" + lang: _str(own[n].get("speaker")), "edition": True})
+            b = _edition(h, e, own, names)
+            if b:
+                out[-1].update({"text_" + lang: _str(b["text"]), "speaker_" + lang: _str(b.get("speaker")), "edition": True})
     return out[:limit]
 
 

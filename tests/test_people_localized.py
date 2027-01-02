@@ -7,13 +7,14 @@ import pawed_people_i18n as pi
 import pawed_people_page as page
 import pawed_quote_tr as qt
 import vidsum_articles as va
+from test_people import build, ep
 
 
 def person(role="creator", he=""):
     return {"slug": "kim", "en": "Kim Minji", "he": he, "image": "", "links": {}, "keys": ["kim minji"], "qid": "", "with": {"x": 2},
             "with_names": {"x": {"en": "Other Person", "he": "אדם אחר"}},
             "apps": [{"role": role, "vid": "v1", "slug": "ep", "show": "Show", "title": "כותרת", "title_en": "English title", "date": "2026-12-30",
-                      "line_en": "English standfirst", "line_he": "תקציר", "topics": ["ספורט"]}]}
+                      "summary": True, "line_en": "English standfirst", "line_he": "תקציר", "topics": ["ספורט"]}]}
 
 
 CARDS = {"v1": {"vid": "v1", "lang": "ko", "tr": {"ko": ["한국어 제목", "한국어 요약"]}}}
@@ -85,7 +86,8 @@ class Quotes(unittest.TestCase):
 
         def model(prompt):
             asked.append(prompt)
-            return {"items": [{"i": 0, "q": "우리는 만든다", "who": "Kim Minji, 일에 대해"}, {"i": 9, "q": "x", "who": ""}, "junk"]}
+            key = next(iter(qt.WAITING))
+            return {"items": [{"id": key, "q": "우리는 만든다", "who": "Kim Minji, 일에 대해"}, {"id": "nope", "q": "x", "who": ""}, "junk"]}
         self.assertEqual(qt.translate_waiting(model), 1)
         self.assertIn("We ship", asked[0])
         self.assertEqual(qt.apply(bf.highlights(person(), lambda s: ART, lang="ko"), "ko")[0]["text_ko"], "우리는 만든다")
@@ -97,6 +99,81 @@ class Quotes(unittest.TestCase):
         qt.apply(bf.highlights(person(), lambda s: ART, lang="fr"), "fr")
         self.assertEqual(qt.translate_waiting(lambda p: {"items": "no"}), 0)
         self.assertEqual(qt.load(), {})
+
+
+def qb(text, speaker, ts):
+    return {"type": "quote", "text": text, "speaker": speaker, "ts": ts}
+
+
+class Safety(unittest.TestCase):
+    def setUp(self):
+        qt.save({})
+        qt.WAITING.clear()
+        qt.TRIES.clear()
+
+    def test_another_speakers_quote_is_never_taken_by_its_position(self):
+        art = dict(ART, tr={"ko": {"native": True, "blocks": [qb("손님의 말", "박지성, 손님", "30:00")]}})
+        got = bf.highlights(person(), lambda s: art, lang="ko")
+        self.assertNotIn("text_ko", got[0])
+        self.assertEqual(pi.native_name(person(), "ko", got, {}), "")
+        art = dict(ART, tr={"ko": {"blocks": [qb("다른 말", "Lee Sumin, 손님", "1:00")]}})
+        self.assertNotIn("text_ko", bf.highlights(person(), lambda s: art, lang="ko")[0])
+
+    def test_hebrew_and_english_quotes_each_need_their_own_speaker(self):
+        art = {"blocks": [qb("של אחר", "דנה לוי, אורחת", "1:00")], "en": {"blocks": [qb("We ship", "Kim Minji, on work", "1:00")]}}
+        got = bf.highlights(person(he="קים מינג׳י"), lambda s: art)
+        self.assertEqual([(x["text_he"], x["text_en"]) for x in got], [("", "We ship")])
+
+    def test_only_the_articles_summary_is_swapped_for_its_translation(self):
+        p = person()
+        p["apps"][0].update(line_en="Talked about the lawsuit", summary=False)
+        h = page.render_person(p, [], [], "ko", cards=CARDS, native="ko")
+        self.assertNotIn("한국어 요약", h)
+        self.assertIn("Talked about the lawsuit", h)
+
+    def test_the_build_marks_which_lines_are_the_articles_summary(self):
+        for sensitive, want in ((False, True), (True, False)):
+            item = ep("A", ("Dana Cohen", "creator"))
+            item[1]["mentions"][0].update(line_en="Standfirst", summary=True, sensitive=sensitive)
+            self.assertEqual([a["summary"] for p in build(item).values() for a in p["apps"]], [want])
+
+    def test_a_batch_that_keeps_failing_makes_way_and_is_dropped(self):
+        qt.WAITING.update({"a": ("fr", "one", "Kim Minji, x"), "b": ("de", "two", "Kim Minji, y")})
+
+        def broken(prompt):
+            raise ValueError("bad JSON")
+        with self.assertRaises(ValueError):
+            qt.translate_waiting(broken)
+        self.assertEqual(list(qt.WAITING), ["b", "a"])
+        for _ in range(5):
+            with self.assertRaises(ValueError):
+                qt.translate_waiting(broken)
+            if not qt.WAITING:
+                break
+        self.assertEqual(qt.WAITING, {})
+
+    def test_a_reply_must_name_its_quote_and_keep_the_speaker(self):
+        qt.WAITING.update({"a": ("fr", "one", "Kim Minji, x"), "b": ("fr", "two", "Lee Sumin, y")})
+        reply = {"items": [{"id": "a", "q": "un", "who": "Lee Sumin, x"}, {"id": 1, "q": "deux", "who": "Lee Sumin, y"},
+                           {"i": True, "q": "deux", "who": "Lee Sumin, y"}]}
+        self.assertEqual(qt.translate_waiting(lambda p: reply), 0)
+        self.assertEqual(qt.load(), {})
+
+    def test_filipino_is_not_finnish(self):
+        self.assertEqual(pi.profile_lang(person(), {"v1": {"lang": "fil"}}), "en")
+        self.assertEqual(pi.profile_lang(person(), {"v1": {"lang": "pt-BR"}}), "pt")
+
+    def test_a_creator_is_read_again_only_when_there_is_something_new(self):
+        read = []
+        built = {"people": {"kim": person()}}
+        qt.save_seen({})
+        with mock.patch.object(bf, "cached", return_value=built), mock.patch.object(va, "public_items", return_value=list(CARDS.values())), \
+                mock.patch.object(bf, "highlights", side_effect=lambda *a, **k: read.append(1) or []):
+            self.assertTrue(qt._walk())
+            self.assertFalse(qt._walk())
+            built["people"]["kim"]["apps"].append(dict(built["people"]["kim"]["apps"][0], date="2027-01-01"))
+            self.assertTrue(qt._walk())
+        self.assertEqual(len(read), 2)
 
 
 if __name__ == "__main__":

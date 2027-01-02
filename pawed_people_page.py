@@ -88,7 +88,7 @@ def _card(a, item, lang, t):
     line = a.get("line_he" if he else "line_en") or ""
     if not he and lang != "en" and line:                          # the two fixed lines have our words; a summary has the article's
         fixed = {pi.T["en"]["took"]: t["took"], pi.T["en"]["named"]: t["named"]}
-        line = fixed.get(line) or (tr[1] if a["role"] == "creator" else "") or line
+        line = fixed.get(line) or (tr[1] if a.get("summary") else "") or line
     title = a["title"] if he else tr[0] or a.get("title_en") or a["title"]
     meta = " · ".join(x for x in (t[a["role"]], flag(item), a.get("show"), a.get("date"),
                                   next((_PLATFORMS[k] for k in _PLATFORMS if k in (item.get("pf") or {})), "")) if x)
