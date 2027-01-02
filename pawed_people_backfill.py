@@ -19,8 +19,17 @@ _SEEN = {}
 NAMES_MAX_AGE_S = 86400                    # how long text search keeps one list of names before rereading the archive with a newer one
 
 
+def _str(x):
+    return x if isinstance(x, str) else ""
+
+
 def _names(p):
-    return {k for k in (pp.pawed_index._key(p.get("en")), pp.pawed_index._key(p.get("he"))) if k}
+    return {k for k in (pp.pawed_index._key(_str(p.get("en"))), pp.pawed_index._key(_str(p.get("he")))) if k}
+
+
+def _index_people(ent):
+    people = ent.get("people") if isinstance(ent, dict) and ent.get("llm") else None
+    return people if isinstance(people, list) else None
 
 
 def compare(store, articles):
@@ -32,7 +41,7 @@ def compare(store, articles):
             continue
         episodes += 1
         want = [_names(m) for m in e.get("mentions") or [] if m.get("sure") and m.get("role") in ("creator", "guest")]
-        got = [_names(p) for p in index[vid].get("people") or [] if isinstance(p, dict) and p.get("role") in ("host", "guest")]
+        got = [_names(p) for p in _index_people(index[vid]) or [] if isinstance(p, dict) and p.get("role") in ("host", "guest")]
         pilot_on, index_on = pilot_on + len(want), index_on + len(got)
         found += sum(1 for w in want if any(w & g for g in got))
         wrong += sum(1 for g in got if not any(g & w for w in want))
@@ -44,14 +53,19 @@ def index_episodes(articles, items):
     """{vid: episode} in the pilot store's shape. items: public episodes by slug; anything else is left out."""
     out = {}
     for a in articles:
-        item, ent = items.get(a.get("slug")), a.get("ent")
-        people = ent.get("people") if isinstance(ent, dict) and ent.get("llm") else None
-        if not item or not item.get("vid") or not isinstance(people, list):
+        item, people = items.get(a.get("slug")), _index_people(a.get("ent"))
+        if not item or not item.get("vid") or people is None:
             continue
-        en = a.get("en") or {}
-        mentions = [{"kind": "person", "en": p.get("en") or "", "he": p.get("he") or "", "role": ROLE.get(p.get("role"), "mentioned"), "sure": True,
-                     "line_en": en.get("standfirst") or "", "line_he": a.get("standfirst") or ""}
-                    for p in people if isinstance(p, dict) and (p.get("en") or p.get("he"))]
+        en = a.get("en") if isinstance(a.get("en"), dict) else {}
+        mentions = []
+        for p in people:
+            if not isinstance(p, dict) or not (_str(p.get("en")) or _str(p.get("he"))):
+                continue
+            m = {"kind": "person", "en": _str(p.get("en")), "he": _str(p.get("he")), "role": ROLE.get(p.get("role"), "mentioned"), "sure": True,
+                 "line_en": en.get("standfirst") or "", "line_he": a.get("standfirst") or ""}
+            if m["role"] == "guest":              # the index sometimes calls the episode's subject its guest: no summary on their page
+                m.update(sensitive=True, line_en="", line_he="")
+            mentions.append(m)
         out[item["vid"]] = {"slug": item["slug"], "show": item.get("channel") or a.get("channel") or "", "date": (item.get("released") or "")[:10],
                             "title": a.get("title") or "", "title_en": en.get("title") or "", "lang": item.get("lang") or "",
                             "kind": item.get("kind") or "yt", "topics": item.get("topics") or [], "mentions": mentions}
@@ -91,22 +105,25 @@ def add_missed(episodes, people, read_article, seen, now=None, pause=0.0):
         seen.clear()
         seen.update({"at": now, "names": names, "who": who, "hits": {}})
     added = 0
-    for e in episodes.values():
-        hits = seen["hits"].get(e["slug"])
+    for ep in episodes.values():
+        hits = seen["hits"].get(ep["slug"])
         if hits is None:
             try:
-                a = read_article(e["slug"])
+                a = read_article(ep["slug"])
                 hits = found_names(pp._body(a) + "\n" + pp._body(a.get("en") or {}), seen["names"])
-            except (OSError, ValueError):
+            except OSError:
                 continue
-            seen["hits"][e["slug"]] = hits
+            except Exception as e:                       # one bad file must not stop the build; remembered, so it is not reread hourly
+                va.log(f"people text search {e.__class__.__name__}: {str(e)[:80]}")
+                hits = set()
+            seen["hits"][ep["slug"]] = hits
             if pause:
                 time.sleep(pause)
-        listed = set().union(*[_names(m) for m in e["mentions"]]) if e["mentions"] else set()
+        listed = set().union(*[_names(m) for m in ep["mentions"]]) if ep["mentions"] else set()
         for key in hits:
             en, he = seen["who"][key]
             if not ({key} | _names({"en": en, "he": he})) & listed:
-                e["mentions"].append({"kind": "person", "en": en, "he": he, "role": "mentioned", "sure": True})
+                ep["mentions"].append({"kind": "person", "en": en, "he": he, "role": "mentioned", "sure": True, "found": True})
                 added += 1
     return added
 
@@ -155,6 +172,7 @@ def build():
 
     people = make()
     if add_missed(episodes, people, lambda slug: pp._read(va.ART_DIR, slug), _SEEN, pause=0.01):
+        people = None                                    # let the first set go before building the second
         people = make()
     by_vid = {}
     for slug, p in people.items():
@@ -170,6 +188,12 @@ def build():
 
 def cached():
     return _CACHE
+
+
+def visible_only(p, vids):
+    """The person without episodes taken down or made private since the last build; None when nothing is left."""
+    apps = [a for a in p["apps"] if a["vid"] in vids]
+    return dict(p, apps=apps) if apps else None
 
 
 def fill_with(slug):
@@ -195,7 +219,7 @@ def lookup_some(n, fetch=pp._get_json, pause=1.0):
             continue
         try:
             cache[key] = pp.wikidata_match(name, fetch) or {}
-        except (OSError, ValueError) as e:
+        except Exception as e:
             va.log(f"people wikidata {key}: {str(e)[:80]}")
             break
         done += 1
@@ -212,13 +236,14 @@ def quotes_for_person(slug):
     p = (c or {}).get("people", {}).get(slug)
     if not p:
         return
+    public = {i.get("vid") for i in va.public_items()}
     with pp._RUNNING:
         store, tried = pp.load_store(), 0
         for a in p["apps"]:                                    # newest first
             vid = a["vid"]
             if tried >= QUOTE_EPISODES:
                 break
-            if a["role"] == "mentioned" or vid in store["quotes"]:
+            if a["role"] == "mentioned" or vid not in public or vid in store["quotes"]:
                 continue
             try:
                 transcript = pp._read(va.TR_DIR, vid).get("transcript") or ""

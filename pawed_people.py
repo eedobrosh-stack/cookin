@@ -158,6 +158,8 @@ def build_people(episodes, visible, wikidata, archive_counts, with_links=True):
         on_air = any(i[2]["role"] != "mentioned" for i in items)
         if not qid and not _full_name(items[0][2].get("en") or items[0][2].get("he")):
             continue
+        if all(i[2].get("found") for i in items):          # text search adds appearances to people, never a page of its own
+            continue
         if not on_air and not (qid and max(archive_counts.get(x, 0) for x in keys) >= 3):
             continue
         en = next((i[2]["en"] for i in items if i[3] == k and i[2]["en"]), "")
@@ -202,11 +204,17 @@ def _claim(entity, prop):
 def wikidata_match(name_en, fetch=_get_json):
     """The one human on Wikidata with exactly this name, or None. Network errors raise (the caller must not cache them)."""
     api = "https://www.wikidata.org/w/api.php?format=json&"
-    found = fetch(api + urllib.parse.urlencode({"action": "wbsearchentities", "language": "en", "type": "item", "limit": 7, "search": name_en}))
+    def ask(url):
+        res = fetch(url)
+        if "error" in res:                                   # the API says "rate limited" with HTTP 200: not an answer
+            raise ValueError("wikidata: %s" % str(res["error"])[:60])
+        return res
+
+    found = ask(api + urllib.parse.urlencode({"action": "wbsearchentities", "language": "en", "type": "item", "limit": 7, "search": name_en}))
     ids = [r["id"] for r in found.get("search") or []]
     if not ids:
         return None
-    ents = fetch(api + urllib.parse.urlencode({"action": "wbgetentities", "ids": "|".join(ids), "props": "claims|labels|aliases|sitelinks", "languages": "en|he"}))
+    ents = ask(api + urllib.parse.urlencode({"action": "wbgetentities", "ids": "|".join(ids), "props": "claims|labels|aliases|sitelinks", "languages": "en|he"}))
     want, hits = name_en.strip().casefold(), []
     for e in (ents.get("entities") or {}).values():
         names = [l.get("value", "") for l in (e.get("labels") or {}).values()]
@@ -224,7 +232,7 @@ def wikidata_match(name_en, fetch=_get_json):
     out = {"qid": e["id"], "image": "", "image_credit": "", "links": links}
     img = _claim(e, "P18")
     if img:
-        info = fetch("https://commons.wikimedia.org/w/api.php?" + urllib.parse.urlencode(
+        info = ask("https://commons.wikimedia.org/w/api.php?" + urllib.parse.urlencode(
             {"format": "json", "action": "query", "titles": "File:" + img, "prop": "imageinfo", "iiprop": "url|extmetadata", "iiurlwidth": 300}))
         for page in ((info.get("query") or {}).get("pages") or {}).values():
             ii = (page.get("imageinfo") or [{}])[0]
@@ -381,7 +389,10 @@ def archive_counts(visible):
     for a in va._article_index():
         if a.get("vid") not in visible:
             continue
-        for k in {_key(p) for p in (a.get("ent") or {}).get("people") or []}:
+        ent = a.get("ent")
+        people = ent.get("people") if isinstance(ent, dict) else None
+        names = [p for p in people if isinstance(p, dict) and isinstance(p.get("en") or p.get("he"), str)] if isinstance(people, list) else []
+        for k in {_key(p) for p in names}:
             counts[k] = counts.get(k, 0) + 1
     return counts
 

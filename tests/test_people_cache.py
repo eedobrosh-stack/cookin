@@ -59,6 +59,14 @@ class Base(unittest.TestCase):
         return bf.cached()
 
 
+    def request(self, path):
+        h = Handler()
+        a, b = self.patched()
+        with a, b, mock.patch.object(va, "current_user", lambda x: {"admin": True}):
+            va._people_get(h, path, {})
+        return h.status, h.wfile.getvalue().decode()
+
+
 class Build(Base):
     def test_pilot_episode_wins_over_index_episode(self):
         self.add("v1", ("Dana Cohen", "", "host"))
@@ -88,13 +96,6 @@ class Build(Base):
         self.build()
         fetch = fake_wikidata(human("Q1", "Dana Cohen"))
         self.assertEqual((bf.lookup_some(5, fetch=fetch, pause=0), bf.lookup_some(5, fetch=fetch, pause=0)), (1, 0))
-
-    def request(self, path):
-        h = Handler()
-        a, b = self.patched()
-        with a, b, mock.patch.object(va, "current_user", lambda x: {"admin": True}):
-            va._people_get(h, path, {})
-        return h.status, h.wfile.getvalue().decode()
 
     def test_request_before_first_build_says_building(self):
         self.add("v1", ("Dana Cohen", "", "host"))
@@ -130,6 +131,11 @@ class Build(Base):
 
 
 class Quotes(Base):
+    def quotes(self, slug):
+        a, b = self.patched()
+        with a, b:
+            bf.quotes_for_person(slug)
+
     def test_quotes_are_made_only_for_this_persons_episodes_up_to_ten(self):
         for i in range(12):
             self.add("v%02d" % i, ("Dana Cohen", "", "host"))
@@ -137,7 +143,7 @@ class Quotes(Base):
         self.build()
         asked = []
         with mock.patch.object(pp, "extract_quotes", lambda vid, *a: asked.append(vid) or []):
-            bf.quotes_for_person("dana-cohen")
+            self.quotes("dana-cohen")
         self.assertEqual(len(asked), 10)
         self.assertNotIn("vxx", asked)
         self.assertEqual(len(pp.load_store()["quotes"]), 10)
@@ -154,7 +160,7 @@ class Quotes(Base):
             return []
 
         with mock.patch.object(pp, "extract_quotes", flaky):
-            bf.quotes_for_person("dana-cohen")
+            self.quotes("dana-cohen")
         self.assertEqual(sorted(pp.load_store()["quotes"]), ["v00", "v02"])
 
     def test_anonymous_post_is_403(self):

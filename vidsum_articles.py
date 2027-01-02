@@ -5621,8 +5621,10 @@ def _people_get(handler, path, qs):
             status, body = 200, pawed_people_page.render_building()
         else:
             slug = urllib.parse.unquote(path[len("/person/"):]).strip("/")
-            if slug in built["people"]:
-                p = pawed_people_backfill.fill_with(slug)
+            p = built["people"].get(slug)
+            if p:
+                p = pawed_people_backfill.visible_only(pawed_people_backfill.fill_with(slug), {i.get("vid") for i in public_items()})
+            if p:
                 media = pawed_people.person_media(p, dict(built["store"], quotes=store["quotes"], reels=store["reels"]))
                 on_air = any(a["role"] != "mentioned" for a in p["apps"])
                 status, body = 200, pawed_people_page.render_person(p, *media, lang, slug=slug if on_air else "")
